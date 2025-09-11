@@ -58,16 +58,25 @@ ticker = st.sidebar.text_input(
     "Enter Stock Symbol (add .NS for NSE)", "RELIANCE.NS", key="ticker_input_lstm"
 )
 prediction_days = st.sidebar.selectbox(
-    "Prediction Horizon", [1, 2, 3, 5, 7, 10, 15, 20, 30], index=0, key="prediction_days_lstm"
+    "Prediction Horizon",
+    [1, 2, 3, 5, 7, 10, 15, 20, 30],
+    index=0,
+    key="prediction_days_lstm",
 )
 train_split = st.sidebar.slider("Training Data %", 70, 95, 85, key="train_split_lstm")
-scaling_method = st.sidebar.selectbox("Scaling Method", ["Standard", "Robust"], index=1, key="scaling_method_lstm")
+scaling_method = st.sidebar.selectbox(
+    "Scaling Method", ["Standard", "Robust"], index=1, key="scaling_method_lstm"
+)
 lookback = st.sidebar.slider("LSTM Lookback Window", 10, 60, 20, key="lookback_lstm")
 neurons = st.sidebar.slider("LSTM Neurons", 32, 256, 64, key="neurons_lstm")
 dropout_rate = st.sidebar.slider("Dropout Rate", 0.0, 0.5, 0.2, key="dropout_rate_lstm")
-min_data_threshold = st.sidebar.slider("Minimum Days Required", 50, 200, 100, key="min_data_threshold_lstm")
+min_data_threshold = st.sidebar.slider(
+    "Minimum Days Required", 50, 200, 100, key="min_data_threshold_lstm"
+)
 
-if st.sidebar.button("🚀 Generate LSTM Predictions", type="primary", key="generate_lstm_btn"):
+if st.sidebar.button(
+    "🚀 Generate LSTM Predictions", type="primary", key="generate_lstm_btn"
+):
     with st.spinner(f"Downloading maximum available data for {ticker}..."):
         stock_data = yf.Ticker(ticker)
         df = stock_data.history(period="max")
@@ -124,7 +133,9 @@ if st.sidebar.button("🚀 Generate LSTM Predictions", type="primary", key="gene
             if f in df.columns and df[f].notna().sum() / len(df) > 0.7
         ]
         if len(available_features) == 0:
-            st.warning("Few or no engineered features found. Running with available price data only.")
+            st.warning(
+                "Few or no engineered features found. Running with available price data only."
+            )
             available_features = ["Close"]
         ml_data = df[available_features + ["Close"]].dropna()
     st.info(
