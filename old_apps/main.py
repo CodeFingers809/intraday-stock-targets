@@ -136,7 +136,7 @@ class FixedNSEPredictor:
         return df
 
     def compute_intraday_signals(self, data: pd.DataFrame, symbol: str) -> Dict:
-        """Compute comprehensive intraday trading signals with quantified reasons"""
+        """Robust intraday signals with outlier-resistant metrics"""
         try:
             if len(data) < 20:
                 return None
@@ -147,26 +147,16 @@ class FixedNSEPredictor:
             volume = data["Volume"].values
 
             signals = {"symbol": symbol.replace(".NS", "")}
-            reasons = []
 
-            # 1. Volume Surge Analysis
-            avg_volume_20 = np.mean(volume[-20:])
+            # Robust volume analysis (median-based)
+            vol_median = np.median(volume[-20:])
+            vol_iqr = np.percentile(volume[-20:], 75) - np.percentile(volume[-20:], 25)
             recent_volume = volume[-1]
-            volume_surge = recent_volume / avg_volume_20 if avg_volume_20 > 0 else 1
+            volume_surge = recent_volume / vol_median if vol_median > 0 else 1
             signals["volume_surge"] = volume_surge
+            signals["volume_signal"] = min(1.0, max(0.0, (volume_surge - 1) / 2))
 
-            if volume_surge > 2.0:
-                reasons.append(
-                    f"🔥 VOLUME EXPLOSION: {volume_surge:.1f}x average volume"
-                )
-                signals["volume_signal"] = 1.0
-            elif volume_surge > 1.5:
-                reasons.append(f"📈 High Volume: {volume_surge:.1f}x average")
-                signals["volume_signal"] = 0.7
-            else:
-                signals["volume_signal"] = 0.3
-
-            # 2. Price Volatility & ATR Analysis
+            # Robust volatility (ATR with outlier handling)
             atr = (
                 talib.ATR(high, low, close, 14)[-1]
                 if len(close) >= 14
@@ -174,122 +164,59 @@ class FixedNSEPredictor:
             )
             atr_pct = (atr / close[-1]) * 100
             signals["atr_pct"] = atr_pct
+            signals["volatility_signal"] = min(1.0, max(0.0, atr_pct / 5))
 
-            if atr_pct > 3.0:
-                reasons.append(
-                    f"⚡ HIGH VOLATILITY: {atr_pct:.2f}% ATR - Great for intraday swings"
-                )
-                signals["volatility_signal"] = 1.0
-            elif atr_pct > 2.0:
-                reasons.append(f"📊 Good Volatility: {atr_pct:.2f}% ATR")
-                signals["volatility_signal"] = 0.7
-            else:
-                signals["volatility_signal"] = 0.3
+            # Robust momentum (winsorized returns)
+            returns_1d = np.diff(close[-2:]) / close[-2] * 100 if len(close) >= 2 else 0
+            returns_5d = (close[-1] / close[-6] - 1) * 100 if len(close) >= 6 else 0
 
-            # 3. Momentum Analysis (Multiple timeframes)
-            price_change_1d = (
-                (close[-1] / close[-2] - 1) * 100 if len(close) >= 2 else 0
-            )
-            price_change_5d = (
-                (close[-1] / close[-6] - 1) * 100 if len(close) >= 6 else 0
-            )
-            signals["momentum_1d"] = price_change_1d
-            signals["momentum_5d"] = price_change_5d
+            # Winsorize extreme returns
+            returns_1d = np.clip(returns_1d, -10, 10)
+            returns_5d = np.clip(returns_5d, -20, 20)
 
-            if abs(price_change_1d) > 3 or abs(price_change_5d) > 8:
-                direction = "UP" if price_change_1d > 0 else "DOWN"
-                reasons.append(
-                    f"🚀 STRONG MOMENTUM {direction}: 1D={price_change_1d:.1f}%, 5D={price_change_5d:.1f}%"
-                )
-                signals["momentum_signal"] = 1.0
-            elif abs(price_change_1d) > 1.5:
-                reasons.append(f"📈 Momentum Present: 1D={price_change_1d:.1f}%")
-                signals["momentum_signal"] = 0.6
-            else:
-                signals["momentum_signal"] = 0.2
+            signals["momentum_1d"] = returns_1d
+            signals["momentum_5d"] = returns_5d
+            signals["momentum_signal"] = min(1.0, max(0.0, abs(returns_1d) / 5))
 
-            # 4. RSI Positioning
+            # RSI with robust thresholds
             rsi = talib.RSI(close, 14)[-1] if len(close) >= 14 else 50
             signals["rsi"] = rsi
+            signals["rsi_signal"] = (
+                1.0
+                if (rsi < 30 or rsi > 70)
+                else 0.5 if (rsi < 40 or rsi > 60) else 0.2
+            )
 
-            if 30 <= rsi <= 40:
-                reasons.append(
-                    f"💎 RSI OVERSOLD BOUNCE ZONE: {rsi:.1f} - Perfect for reversal trades"
-                )
-                signals["rsi_signal"] = 1.0
-            elif 60 <= rsi <= 70:
-                reasons.append(f"🎯 RSI MOMENTUM ZONE: {rsi:.1f} - Trending strength")
-                signals["rsi_signal"] = 0.8
-            elif 45 <= rsi <= 55:
-                reasons.append(f"⚖️ RSI Neutral: {rsi:.1f}")
-                signals["rsi_signal"] = 0.4
-            else:
-                signals["rsi_signal"] = 0.2
-
-            # 5. MACD Signal Analysis
+            # MACD momentum
             macd, signal_line, hist = talib.MACD(close)
             if len(hist) > 1:
                 macd_current = hist[-1]
-                macd_prev = hist[-2]
-                macd_crossover = macd_current > 0 and macd_prev <= 0
-                macd_momentum = macd_current - macd_prev
-
                 signals["macd_hist"] = macd_current
-                signals["macd_momentum"] = macd_momentum
-
-                if macd_crossover:
-                    reasons.append(f"🔥 MACD BULLISH CROSSOVER: Fresh momentum signal!")
-                    signals["macd_signal"] = 1.0
-                elif macd_current > 0 and macd_momentum > 0:
-                    reasons.append(f"📈 MACD Bullish: {macd_current:.4f}")
-                    signals["macd_signal"] = 0.7
-                elif macd_current < 0 and macd_momentum < 0:
-                    reasons.append(f"📉 MACD Bearish: {macd_current:.4f}")
-                    signals["macd_signal"] = 0.7  # Still good for shorting
-                else:
-                    signals["macd_signal"] = 0.3
+                signals["macd_signal"] = 1.0 if macd_current > 0 else 0.3
             else:
                 signals["macd_signal"] = 0.3
 
-            # 6. Support/Resistance Breakout
-            recent_high = np.max(high[-10:])
-            recent_low = np.min(low[-10:])
+            # Breakout detection (robust to outliers)
+            recent_high = np.percentile(high[-10:], 90)
+            recent_low = np.percentile(low[-10:], 10)
             current_price = close[-1]
+            signals["breakout_signal"] = (
+                1.0
+                if (current_price > recent_high or current_price < recent_low)
+                else 0.2
+            )
 
-            breakout_up = current_price > recent_high * 0.999
-            breakout_down = current_price < recent_low * 1.001
+            # Liquidity (median-based)
+            daily_values = close[-10:] * volume[-10:]
+            median_value = np.median(daily_values)
+            signals["avg_daily_value"] = median_value
+            signals["liquidity_signal"] = (
+                1.0
+                if median_value > 10_00_00_000
+                else 0.5 if median_value > 1_00_00_000 else 0.2
+            )
 
-            if breakout_up:
-                reasons.append(
-                    f"🚀 BREAKOUT ABOVE RESISTANCE: Price={current_price:.2f} > High={recent_high:.2f}"
-                )
-                signals["breakout_signal"] = 1.0
-            elif breakout_down:
-                reasons.append(
-                    f"📉 BREAKDOWN BELOW SUPPORT: Price={current_price:.2f} < Low={recent_low:.2f}"
-                )
-                signals["breakout_signal"] = 0.8
-            else:
-                signals["breakout_signal"] = 0.2
-
-            # 7. Liquidity Analysis
-            avg_value = np.mean(close[-10:] * volume[-10:])
-            signals["avg_daily_value"] = avg_value
-
-            if avg_value > 50_00_00_000:  # 50+ crore daily value
-                reasons.append(
-                    f"💰 EXCELLENT LIQUIDITY: ₹{avg_value/1_00_00_000:.0f}Cr daily value"
-                )
-                signals["liquidity_signal"] = 1.0
-            elif avg_value > 10_00_00_000:  # 10+ crore
-                reasons.append(
-                    f"💵 Good Liquidity: ₹{avg_value/1_00_00_000:.0f}Cr daily"
-                )
-                signals["liquidity_signal"] = 0.7
-            else:
-                signals["liquidity_signal"] = 0.3
-
-            # 8. Gap Analysis (Previous close vs Current open)
+            # Gap analysis
             if len(data) >= 2:
                 prev_close = close[-2]
                 today_open = (
@@ -301,42 +228,30 @@ class FixedNSEPredictor:
                     else 0
                 )
                 signals["gap_pct"] = gap_pct
-
-                if abs(gap_pct) > 2:
-                    gap_direction = "UP" if gap_pct > 0 else "DOWN"
-                    reasons.append(
-                        f"⚡ GAP {gap_direction}: {gap_pct:.1f}% - High probability reversal/continuation"
-                    )
-                    signals["gap_signal"] = 0.8
-                else:
-                    signals["gap_signal"] = 0.2
+                signals["gap_signal"] = 0.8 if abs(gap_pct) > 2 else 0.2
             else:
                 signals["gap_signal"] = 0.2
 
-            # 9. Calculate Master Intraday Score
-            weights = {
-                "volume_signal": 0.25,  # Volume is king in intraday
-                "volatility_signal": 0.20,  # Need movement for profit
-                "momentum_signal": 0.15,  # Trend following
-                "rsi_signal": 0.10,  # Entry timing
-                "macd_signal": 0.10,  # Momentum confirmation
-                "breakout_signal": 0.10,  # Technical levels
-                "liquidity_signal": 0.05,  # Risk management
-                "gap_signal": 0.05,  # Special situations
-            }
+            # Robust scoring (equal weights, outlier-resistant)
+            signal_components = [
+                signals["volume_signal"],
+                signals["volatility_signal"],
+                signals["momentum_signal"],
+                signals["rsi_signal"],
+                signals["macd_signal"],
+                signals["breakout_signal"],
+                signals["liquidity_signal"],
+                signals["gap_signal"],
+            ]
 
-            master_score = sum(signals[key] * weight for key, weight in weights.items())
-            signals["intraday_score"] = master_score
-            signals["reasons"] = reasons
-
-            # Basic data for display
+            # Use median instead of mean for robustness
+            signals["intraday_score"] = np.median(signal_components)
             signals["price"] = current_price
             signals["volume"] = recent_volume
-            signals["avg_volume"] = avg_volume_20
 
             return signals
 
-        except Exception as e:
+        except Exception:
             return None
 
     def screen_all_stocks(self):
@@ -511,45 +426,75 @@ class FixedNSEPredictor:
     def calculate_portfolio_metrics(
         self, weights: Dict, returns_df: pd.DataFrame
     ) -> Dict:
-        """Calculate portfolio metrics"""
+        """Robust portfolio metrics with outlier resistance"""
         try:
-            # Align weights with returns columns
             aligned_weights = pd.Series(weights).reindex(
                 returns_df.columns, fill_value=0
             )
-            aligned_weights = aligned_weights / aligned_weights.sum()  # Normalize
-
+            aligned_weights = aligned_weights / aligned_weights.sum()
             portfolio_returns = (returns_df * aligned_weights).sum(axis=1)
 
+            # Robust metrics using median and IQR
+            median_return = np.median(portfolio_returns)
+            iqr = np.percentile(portfolio_returns, 75) - np.percentile(
+                portfolio_returns, 25
+            )
+            mad = np.median(np.abs(portfolio_returns - median_return))
+
+            # Robust Sharpe (using MAD instead of std)
+            robust_sharpe = (median_return / mad) * np.sqrt(252) if mad > 0 else 0
+
+            # Winsorized returns for traditional metrics
+            returns_winsorized = np.clip(
+                portfolio_returns,
+                np.percentile(portfolio_returns, 5),
+                np.percentile(portfolio_returns, 95),
+            )
+
             metrics = {
-                "expected_return": portfolio_returns.mean() * 252,
-                "volatility": portfolio_returns.std() * np.sqrt(252),
-                "sharpe_ratio": (
-                    (portfolio_returns.mean() / portfolio_returns.std()) * np.sqrt(252)
-                    if portfolio_returns.std() > 0
+                "expected_return": median_return * 252,
+                "volatility": iqr * np.sqrt(252) * 0.7413,  # IQR to std conversion
+                "sharpe_ratio": robust_sharpe,
+                "var_95": np.percentile(portfolio_returns, 5),
+                "max_drawdown": self._calculate_robust_drawdown(portfolio_returns),
+                "calmar_ratio": (
+                    (median_return * 252)
+                    / self._calculate_robust_drawdown(portfolio_returns)
+                    if self._calculate_robust_drawdown(portfolio_returns) > 0
                     else 0
                 ),
-                "var_95": np.percentile(portfolio_returns, 5),
+                "sortino_ratio": self._calculate_sortino_ratio(portfolio_returns),
+                "skewness": stats.skew(portfolio_returns),
+                "kurtosis": stats.kurtosis(portfolio_returns),
             }
 
-            # Max drawdown
-            cumulative = (1 + portfolio_returns).cumprod()
-            running_max = cumulative.expanding().max()
-            drawdown = (cumulative - running_max) / running_max
-            metrics["max_drawdown"] = abs(drawdown.min())
-
             return metrics
-        except Exception as e:
-            st.error(f"Error calculating metrics: {str(e)}")
+        except Exception:
             return {}
+
+    def _calculate_robust_drawdown(self, returns):
+        """Calculate drawdown using rolling median for robustness"""
+        cumulative = (1 + returns).cumprod()
+        rolling_median = cumulative.rolling(
+            window=min(20, len(returns) // 4), center=True
+        ).median()
+        drawdown = (cumulative - rolling_median) / rolling_median
+        return abs(drawdown.min()) if not drawdown.empty else 0
+
+    def _calculate_sortino_ratio(self, returns):
+        """Calculate Sortino ratio (downside deviation)"""
+        downside_returns = returns[returns < 0]
+        if len(downside_returns) == 0:
+            return 0
+        downside_std = np.std(downside_returns)
+        return (
+            (np.mean(returns) / downside_std) * np.sqrt(252) if downside_std > 0 else 0
+        )
 
 
 # Streamlit App
-st.set_page_config(page_title="NSE Intraday Predictor", layout="wide")
-st.title("🎯 NSE Intraday Target Predictor")
-st.markdown(
-    "**Fixed Version:** Robust downloads, comprehensive screening, quantified reasons"
-)
+st.set_page_config(page_title="NSE Predictor", layout="wide")
+st.title("NSE Predictor")
 
 # Initialize predictor
 if "predictor" not in st.session_state:
@@ -558,132 +503,65 @@ if "predictor" not in st.session_state:
 predictor = st.session_state.predictor
 
 # Mode selection
-st.sidebar.title("Mode Selection")
-mode = st.sidebar.selectbox(
-    "Choose Mode:", ["Intraday Screener", "Portfolio Optimizer", "Manual Analysis"]
-)
+mode = st.sidebar.selectbox("Mode:", ["Screener", "Portfolio", "Analysis"])
 
-if mode == "Intraday Screener":
-    st.header("🔍 Complete NSE Intraday Screener")
-    st.markdown(
-        "Screens 2000+ NSE stocks and gives you 5-10 top intraday targets with quantified reasons"
-    )
+if mode == "Screener":
+    st.header("Stock Screener")
 
-    if st.button("🚀 Screen ALL NSE Stocks for Intraday", type="primary"):
-        with st.spinner("🔍 Screening all NSE stocks... This may take 3-5 minutes..."):
+    if st.button("Screen Stocks", type="primary"):
+        with st.spinner("Screening..."):
             top_stocks = predictor.screen_all_stocks()
 
         if top_stocks:
-            st.success(f"🎯 Found {len(top_stocks)} top intraday targets for tomorrow!")
-
-            # Display top 5-10 recommendations with detailed reasons
-            st.subheader("🏆 TOP INTRADAY TARGETS FOR TOMORROW")
-
-            for i, stock in enumerate(top_stocks[:10], 1):
-                score_color = (
-                    "🟢"
-                    if stock["intraday_score"] > 0.7
-                    else "🟡" if stock["intraday_score"] > 0.5 else "🟠"
-                )
-
-                with st.expander(
-                    f"{score_color} #{i} {stock['symbol']} - Score: {stock['intraday_score']:.3f} - ₹{stock['price']:.2f}",
-                    expanded=(i <= 5),
-                ):
-                    col1, col2 = st.columns([2, 1])
-
-                    with col1:
-                        st.markdown("### 🎯 **Why Target This Stock?**")
-                        for reason in stock["reasons"]:
-                            st.markdown(f"• {reason}")
-
-                        # Trading strategy suggestion
-                        st.markdown("### 📈 **Suggested Strategy:**")
-                        if stock["momentum_1d"] > 2:
-                            st.markdown(
-                                "**📈 MOMENTUM PLAY:** Buy on minor dips, ride the trend"
-                            )
-                        elif stock["rsi"] < 40:
-                            st.markdown(
-                                "**💎 REVERSAL PLAY:** Buy oversold bounce, tight stop-loss"
-                            )
-                        elif stock["volume_surge"] > 2:
-                            st.markdown(
-                                "**🔥 BREAKOUT PLAY:** Watch for continuation, volume confirmation"
-                            )
-                        else:
-                            st.markdown(
-                                "**⚖️ RANGE PLAY:** Trade between support/resistance levels"
-                            )
-
-                    with col2:
-                        st.markdown("### 📊 **Key Metrics:**")
-                        st.metric("Price", f"₹{stock['price']:.2f}")
-                        st.metric("Volume Surge", f"{stock['volume_surge']:.1f}x")
-                        st.metric("ATR %", f"{stock['atr_pct']:.2f}%")
-                        st.metric("RSI", f"{stock['rsi']:.1f}")
-                        st.metric("1D Momentum", f"{stock['momentum_1d']:.1f}%")
-
-                        # Risk level
-                        risk_level = (
-                            "HIGH"
-                            if stock["atr_pct"] > 4
-                            else "MEDIUM" if stock["atr_pct"] > 2 else "LOW"
-                        )
-                        risk_color = (
-                            "🔴"
-                            if risk_level == "HIGH"
-                            else "🟡" if risk_level == "MEDIUM" else "🟢"
-                        )
-                        st.markdown(f"**Risk Level:** {risk_color} {risk_level}")
+            st.success(f"Found {len(top_stocks)} targets")
 
             # Summary table
-            st.subheader("📋 Quick Reference Table")
             summary_data = []
-            for stock in top_stocks[:10]:
+            for i, stock in enumerate(top_stocks[:15], 1):
                 summary_data.append(
                     {
-                        "Rank": f"#{len(summary_data) + 1}",
+                        "Rank": i,
                         "Symbol": stock["symbol"],
                         "Score": f"{stock['intraday_score']:.3f}",
                         "Price": f"₹{stock['price']:.2f}",
                         "Volume": f"{stock['volume_surge']:.1f}x",
                         "ATR%": f"{stock['atr_pct']:.2f}%",
+                        "RSI": f"{stock['rsi']:.1f}",
                         "Momentum": f"{stock['momentum_1d']:.1f}%",
-                        "Top Reason": (
-                            stock["reasons"][0][:50] + "..."
-                            if stock["reasons"]
-                            else "Multiple signals"
-                        ),
                     }
                 )
 
             summary_df = pd.DataFrame(summary_data)
             st.dataframe(summary_df, use_container_width=True, hide_index=True)
 
-            # Export option
+            # Export
             csv = summary_df.to_csv(index=False)
             st.download_button(
-                label="📥 Download Targets as CSV",
+                label="Download CSV",
                 data=csv,
-                file_name=f"intraday_targets_{datetime.now().strftime('%Y%m%d')}.csv",
+                file_name=f"targets_{datetime.now().strftime('%Y%m%d')}.csv",
                 mime="text/csv",
             )
-
         else:
-            st.error(
-                "No stocks found. Please check your internet connection and try again."
-            )
+            st.error("No stocks found")
 
-elif mode == "Portfolio Optimizer":
+elif mode == "Portfolio":
     # --- Explicit Portfolio Entry & JSON Storage ---
-    from src.utils.portfolio_store import save_portfolio, load_portfolio, clear_portfolio
+    from src.utils.portfolio_store import (
+        save_portfolio,
+        load_portfolio,
+        clear_portfolio,
+    )
 
     st.markdown("## 💼 Explicit Portfolio Entry & Management")
-    st.markdown("Enter your actual holdings and cash. This will be saved to a JSON file.")
+    st.markdown(
+        "Enter your actual holdings and cash. This will be saved to a JSON file."
+    )
 
     with st.form("portfolio_entry_form"):
-        stocks_raw = st.text_area("Stocks (SYMBOL,Quantity per line)", "RELIANCE,10\nTCS,5\nINFY,8")
+        stocks_raw = st.text_area(
+            "Stocks (SYMBOL,Quantity per line)", "RELIANCE,10\nTCS,5\nINFY,8"
+        )
         cash = st.number_input("Cash Remaining (₹)", min_value=0, value=50000)
         submitted = st.form_submit_button("� Save Portfolio")
 
@@ -737,8 +615,13 @@ elif mode == "Portfolio Optimizer":
         else:
             # Try to use saved portfolio JSON
             from src.utils.portfolio_store import load_portfolio
+
             saved_portfolio = load_portfolio()
-            if saved_portfolio and "stocks" in saved_portfolio and saved_portfolio["stocks"]:
+            if (
+                saved_portfolio
+                and "stocks" in saved_portfolio
+                and saved_portfolio["stocks"]
+            ):
                 symbols = list(saved_portfolio["stocks"].keys())
 
         if symbols:
