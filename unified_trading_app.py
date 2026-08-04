@@ -20,7 +20,6 @@ def __():
     from sklearn.linear_model import Ridge
     from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
     from sklearn.model_selection import TimeSeriesSplit
-    import networkx as nx
     from datetime import datetime, timedelta
     import warnings
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -36,6 +35,11 @@ def __():
     from dotenv import load_dotenv
     from groq import Groq
     load_dotenv()
+
+    try:
+        import networkx as nx
+    except ImportError:
+        nx = None
 
     try:
         import talib
