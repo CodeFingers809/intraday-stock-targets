@@ -288,7 +288,7 @@ def lookup_stock_group_technicals(symbols: List[str]) -> List[Dict]:
 
     return results
 
-# Portfolio Optimizer (HRP, Risk Parity, Mean-Variance, CVaR)
+# Portfolio Optimizer
 def optimize_portfolio(returns_data, method='HRP'):
     try:
         returns = returns_data.fillna(0)
@@ -350,7 +350,6 @@ def optimize_portfolio(returns_data, method='HRP'):
             'Kurtosis': round(kurtosis, 2)
         }
 
-        # Calculate Cumulative Returns for Plotly (Portfolio vs Individual Assets)
         dates = [d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d) for d in cum_returns.index]
         cum_df = (1 + returns).cumprod()
 
@@ -359,10 +358,7 @@ def optimize_portfolio(returns_data, method='HRP'):
             stock_cum_series[col] = [round(float(v), 4) for v in cum_df[col]]
 
         portfolio_cum_series = [round(float(v), 4) for v in cum_returns]
-
-        # Correlation Matrix for Heatmap
         corr_matrix = returns.corr().fillna(0).round(2).to_dict()
-
         weights_dict = {k: round(float(v), 4) for k, v in weights_series.to_dict().items()}
 
         return {
@@ -444,7 +440,6 @@ def predict_stock_price(stock_data: pd.DataFrame, prediction_days: int = 5):
         mape = float(np.mean(np.abs((y_test - ensemble_test_preds) / (y_test + 1e-8))) * 100)
         r2 = float(r2_score(y_test, ensemble_test_preds)) if len(y_test) > 1 else 0.95
 
-        # Forecast future prices iteratively
         current_price = float(df['Close'].iloc[-1])
         last_date = df.index[-1]
 
@@ -472,8 +467,6 @@ def predict_stock_price(stock_data: pd.DataFrame, prediction_days: int = 5):
             ensemble_future.append(round(p_ens, 2))
 
         val_dates = [d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d) for d in y_test.index]
-
-        # Top Feature Importances
         feat_importances = dict(zip(available_features, [round(float(v), 4) for v in rf.feature_importances_]))
         sorted_feats = sorted(feat_importances.items(), key=lambda x: x[1], reverse=True)[:10]
 
@@ -550,6 +543,17 @@ def run_monte_carlo(initial_balance=75000, win_rate=0.4, reward_risk=2.0, risk_p
         'median_path': median_path,
         'max_drawdowns_hist': [round(float(v)*100, 2) for v in max_dds[:1000]]
     }
+
+# Helper to compact tool outputs for LLM prompt token efficiency
+def compact_tool_output(res: dict) -> dict:
+    if not isinstance(res, dict):
+        return res
+    compacted = {}
+    for k, v in res.items():
+        if k in ['dates', 'stock_cum', 'portfolio_cum', 'val_dates', 'val_actual', 'val_preds', 'sample_paths', 'median_path', 'max_drawdowns_hist']:
+            continue
+        compacted[k] = v
+    return compacted
 
 # Tool Definitions for Groq Function Calling
 GROQ_TOOLS = [
@@ -638,9 +642,11 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
             "Format your answer cleanly in Markdown with bold titles, bullet points, and exact numbers."
         )
 
+        sanitized_context = str(context_str)[:1200] if context_str else "No active dashboard context."
+
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Active Screen Context:\n{context_str}\n\nUser Question:\n{prompt}"}
+            {"role": "user", "content": f"Active Screen Context:\n{sanitized_context}\n\nUser Question:\n{prompt}"}
         ]
 
         response = client.chat.completions.create(
@@ -670,7 +676,6 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                     symbols = func_args.get("symbols", ["HAL", "BEL", "BHEL", "MIDHANI"])
                     method = func_args.get("method", "HRP")
 
-                    # Handle sector presets if passed to optimizer
                     if len(symbols) == 1 and symbols[0].upper() in SECTOR_PRESETS:
                         symbols = SECTOR_PRESETS[symbols[0].upper()][:5]
 
@@ -679,7 +684,7 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                     returns_df = pd.DataFrame(returns_dict)
                     opt_res, err = optimize_portfolio(returns_df, method=method)
 
-                    tool_output = json.dumps(opt_res if not err else {"error": err})
+                    tool_output = json.dumps(compact_tool_output(opt_res) if not err else {"error": err})
 
                 elif func_name == "run_ml_stock_forecast":
                     symbol = func_args.get("symbol", "HAL")
@@ -687,9 +692,13 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                     data = predictor.download_single_stock_robust(symbol, period="1y")
                     pred_res, err = predict_stock_price(data, prediction_days=days) if data is not None else (None, "Failed data download")
 
-                    tool_output = json.dumps(pred_res if not err else {"error": err})
+                    tool_output = json.dumps(compact_tool_output(pred_res) if not err else {"error": err})
                 else:
                     tool_output = json.dumps({"error": "Unknown tool"})
+
+                # Truncate tool_output text if still exceeding 2500 chars
+                if len(tool_output) > 2500:
+                    tool_output = tool_output[:2500] + '}'
 
                 messages.append({
                     "tool_call_id": tool_call.id,
@@ -711,4 +720,5 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
         return response_message.content
 
     except Exception as e:
+        logger.error(f"Groq API Error: {e}")
         return f"⚠️ Groq API Call Failed: {str(e)}"
