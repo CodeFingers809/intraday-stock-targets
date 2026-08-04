@@ -105,6 +105,15 @@ POPULAR_STOCKS = [
     "TATAMOTORS", "POWERGRID", "NTPC"
 ]
 
+SECTOR_PRESETS = {
+    "DEFENCE": ["HAL", "BEL", "BHEL", "MIDHANI", "BDL", "MAZDOCK", "COCHINSHIP", "DATAPATTNS", "PARAS", "SOLARINDS"],
+    "IT": ["TCS", "INFY", "HCLTECH", "WIPRO", "TECHM", "LTIM", "COFORGE", "PERSISTENT", "MPHASIS", "LTTS"],
+    "BANKING": ["HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "INDUSINDBK", "BANKBARODA", "PNB", "FEDERALBNK", "IDFCFIRSTB"],
+    "AUTO": ["TATAMOTORS", "MARUTI", "M&M", "BAJAJ-AUTO", "HEROMOTOCO", "EICHERMOT", "TVSMOTOR", "BHARATFORG", "BOSCHLTD", "MOTHERSON"],
+    "ENERGY": ["RELIANCE", "NTPC", "POWERGRID", "ONGC", "BPCL", "IOC", "GAIL", "ADANIGREEN", "TATAPOWER", "COALINDIA"],
+    "PHARMA": ["SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP", "MANKIND", "TORNTPHARM", "LUPIN", "ZYDUSLIFE", "AUROPHARMA"]
+}
+
 # Technical Indicators Calculation
 def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
     df = data.copy()
@@ -179,7 +188,7 @@ def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
     df['volatility'] = df['returns'].rolling(20, min_periods=1).std().fillna(0) * np.sqrt(252)
     return df.fillna(0)
 
-# Stock Screener (Screens ALL popular stocks automatically, NO required user symbol input or min volume filter)
+# Stock Screener
 def screen_stocks(stock_data_dict):
     screened = []
     for symbol, data in stock_data_dict.items():
@@ -229,6 +238,55 @@ def screen_stocks(stock_data_dict):
         except Exception as e:
             logger.error(f"Error screening {symbol}: {e}")
     return screened
+
+# Stock Group Technical Lookup (for 1 to 10 stocks or Sector query)
+def lookup_stock_group_technicals(symbols: List[str]) -> List[Dict]:
+    expanded_symbols = []
+    for s in symbols:
+        s_upper = s.strip().upper()
+        if s_upper in SECTOR_PRESETS:
+            expanded_symbols.extend(SECTOR_PRESETS[s_upper])
+        else:
+            expanded_symbols.append(s_upper)
+
+    # Limit to max 10 symbols
+    target_symbols = list(dict.fromkeys(expanded_symbols))[:10]
+
+    stock_data, failed = predictor.parallel_download_stocks(target_symbols, period="3mo")
+
+    results = []
+    for sym in target_symbols:
+        data = stock_data.get(sym)
+        if data is None or len(data) < 5:
+            continue
+        try:
+            df = calculate_technical_indicators(data)
+            latest = df.iloc[-1]
+            prev = df.iloc[-2] if len(df) > 1 else latest
+            first = df.iloc[0]
+
+            day_chg = round(((latest['Close'] - prev['Close']) / (prev['Close'] + 1e-8)) * 100, 2)
+            month_chg = round(((latest['Close'] - first['Close']) / (first['Close'] + 1e-8)) * 100, 2)
+
+            results.append({
+                'Symbol': sym,
+                'Current_Price': round(float(latest['Close']), 2),
+                'Day_Change_Pct': day_chg,
+                'Month_Change_Pct': month_chg,
+                'Volume': int(latest['Volume']),
+                'RSI_14': round(float(latest['RSI']), 2),
+                'RSI_Status': 'Oversold 🟢' if latest['RSI'] < 30 else ('Overbought 🔴' if latest['RSI'] > 70 else 'Neutral 🟡'),
+                'MACD': round(float(latest['MACD']), 2),
+                'MACD_Signal': 'Bullish 🟢' if latest['MACD'] > latest['MACD_signal'] else 'Bearish 🔴',
+                'ATR': round(float(latest['ATR']), 2),
+                'SMA_20': round(float(latest['SMA_20']), 2),
+                'SMA_50': round(float(latest['SMA_50']), 2),
+                'Ann_Volatility': f"{round(float(latest['volatility']) * 100, 1)}%"
+            })
+        except Exception as e:
+            logger.error(f"Error looking up {sym}: {e}")
+
+    return results
 
 # Portfolio Optimizer (HRP, Risk Parity, Mean-Variance, CVaR)
 def optimize_portfolio(returns_data, method='HRP'):
@@ -320,7 +378,7 @@ def optimize_portfolio(returns_data, method='HRP'):
         logger.error(f"Portfolio optimization error: {e}")
         return None, str(e)
 
-# ML Price Predictor (RF, GBR, Ridge Ensemble + Feature Importances)
+# ML Price Predictor
 def create_ml_features(stock_data: pd.DataFrame) -> pd.DataFrame:
     df = calculate_technical_indicators(stock_data)
     df['returns'] = df['Close'].pct_change().fillna(0)
@@ -444,7 +502,7 @@ def predict_stock_price(stock_data: pd.DataFrame, prediction_days: int = 5):
         logger.error(f"Prediction error: {e}")
         return None, str(e)
 
-# Monte Carlo Simulator (Full 100 sample equity paths + Max DD distribution histogram)
+# Monte Carlo Simulator
 def run_monte_carlo(initial_balance=75000, win_rate=0.4, reward_risk=2.0, risk_pct=0.03, trade_count=30, num_simulations=10000):
     results = []
     max_dds = []
@@ -474,7 +532,6 @@ def run_monte_carlo(initial_balance=75000, win_rate=0.4, reward_risk=2.0, risk_p
     final_balances = results[:, -1]
     tot_returns = (final_balances - initial_balance) / (initial_balance + 1e-8)
 
-    # 100 Sample Equity Paths
     sample_paths = []
     for i in range(min(100, len(results))):
         sample_paths.append([round(float(v), 2) for v in results[i]])
@@ -499,15 +556,33 @@ GROQ_TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "run_portfolio_optimization",
-            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
+            "name": "lookup_stock_group_technicals",
+            "description": "Fetches live price, 1-day % change, 1-month % return, Volume, RSI (14), MACD signal, ATR, SMA 20/50, and Volatility for 1 to 10 stock tickers, OR a sector keyword like 'DEFENCE', 'IT', 'BANKING', 'AUTO', 'ENERGY', 'PHARMA' using yfinance API.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbols": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of NSE stock tickers e.g. ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK']"
+                        "description": "List of 1 to 10 NSE stock tickers (e.g. ['HAL', 'BEL', 'BHEL', 'MIDHANI']) OR sector keywords e.g. ['DEFENCE']"
+                    }
+                },
+                "required": ["symbols"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_portfolio_optimization",
+            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers (or sector list like Defence stocks) using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbols": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of NSE stock tickers e.g. ['HAL', 'BEL', 'BHEL', 'MIDHANI']"
                     },
                     "method": {
                         "type": "string",
@@ -529,7 +604,7 @@ GROQ_TOOLS = [
                 "properties": {
                     "symbol": {
                         "type": "string",
-                        "description": "NSE stock ticker symbol e.g. 'EIEL' or 'RELIANCE'"
+                        "description": "NSE stock ticker symbol e.g. 'HAL', 'BEL', 'BHEL', or 'RELIANCE'"
                     },
                     "days": {
                         "type": "integer",
@@ -555,9 +630,12 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
         client = Groq(api_key=api_key)
         system_prompt = (
             "You are Groq AI Technical Market Assistant & Quantitative Copilot for Indian Stock Market (NSE).\n"
-            "You have tool-calling access to run mathematical portfolio optimization (`run_portfolio_optimization`) and ML price forecasting (`run_ml_stock_forecast`).\n"
-            "WHEN THE USER ASKS TO OPTIMIZE A PORTFOLIO OR EVALUATE A LIST OF STOCKS, YOU MUST EXPLICITLY CALL THE `run_portfolio_optimization` TOOL TO GET REAL MATHEMATICAL WEIGHTS RATHER THAN GUESSING STATIC PERCENTAGES.\n"
-            "Reference the computed exact weights, Sharpe ratios, RSI, MACD, and risk metrics in your answer."
+            "You have tool-calling access to real-time market data:\n"
+            "1. `lookup_stock_group_technicals`: Fetch prices, day % change, month % return, Volume, RSI, MACD, ATR, and Volatility for 1 to 10 stock tickers OR sectors (e.g. ['DEFENCE'], ['HAL', 'BEL', 'BHEL', 'MIDHANI']).\n"
+            "2. `run_portfolio_optimization`: Calculate exact mathematical HRP/Risk Parity/Sharpe optimal weights for a portfolio of stocks.\n"
+            "3. `run_ml_stock_forecast`: Run Random Forest, Gradient Boosting, and Ridge ML price forecast for any ticker.\n\n"
+            "WHEN THE USER ASKS ABOUT A SECTOR OR GROUP OF STOCKS (e.g., 'How is the defence sector doing now?'), YOU MUST EXPLICITLY CALL `lookup_stock_group_technicals` WITH `['DEFENCE']` OR THE TICKERS (e.g. HAL, BEL, BHEL, MIDHANI) TO GET LIVE YFINANCE MARKET DATA BEFORE ANSWERING.\n"
+            "Format your answer cleanly in Markdown with bold titles, bullet points, and exact numbers."
         )
 
         messages = [
@@ -583,9 +661,18 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                 func_name = tool_call.function.name
                 func_args = json.loads(tool_call.function.arguments)
 
-                if func_name == "run_portfolio_optimization":
-                    symbols = func_args.get("symbols", ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK"])
+                if func_name == "lookup_stock_group_technicals":
+                    symbols = func_args.get("symbols", ["DEFENCE"])
+                    technicals_res = lookup_stock_group_technicals(symbols)
+                    tool_output = json.dumps(technicals_res)
+
+                elif func_name == "run_portfolio_optimization":
+                    symbols = func_args.get("symbols", ["HAL", "BEL", "BHEL", "MIDHANI"])
                     method = func_args.get("method", "HRP")
+
+                    # Handle sector presets if passed to optimizer
+                    if len(symbols) == 1 and symbols[0].upper() in SECTOR_PRESETS:
+                        symbols = SECTOR_PRESETS[symbols[0].upper()][:5]
 
                     stock_data, _ = predictor.parallel_download_stocks(symbols, period="1y")
                     returns_dict = {sym: data['Close'].pct_change() for sym, data in stock_data.items() if data is not None and not data.empty}
@@ -595,7 +682,7 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                     tool_output = json.dumps(opt_res if not err else {"error": err})
 
                 elif func_name == "run_ml_stock_forecast":
-                    symbol = func_args.get("symbol", "RELIANCE")
+                    symbol = func_args.get("symbol", "HAL")
                     days = func_args.get("days", 5)
                     data = predictor.download_single_stock_robust(symbol, period="1y")
                     pred_res, err = predict_stock_price(data, prediction_days=days) if data is not None else (None, "Failed data download")
