@@ -182,36 +182,110 @@ def __(List, ThreadPoolExecutor, as_completed, mp, os, pd, time, yf):
 @app.cell
 def __(np, pd, talib):
     def calculate_technical_indicators(data):
-        """Calculate comprehensive technical indicators"""
+        """Calculate comprehensive technical indicators with pure pandas fallback if TA-Lib is absent"""
         df = data.copy()
 
-        # Price-based indicators
-        df['SMA_20'] = talib.SMA(df['Close'], timeperiod=20)
-        df['SMA_50'] = talib.SMA(df['Close'], timeperiod=50)
-        df['EMA_12'] = talib.EMA(df['Close'], timeperiod=12)
-        df['EMA_26'] = talib.EMA(df['Close'], timeperiod=26)
+        if talib is not None:
+            # Price-based indicators using TA-Lib
+            df['SMA_20'] = talib.SMA(df['Close'], timeperiod=20)
+            df['SMA_50'] = talib.SMA(df['Close'], timeperiod=50)
+            df['EMA_12'] = talib.EMA(df['Close'], timeperiod=12)
+            df['EMA_26'] = talib.EMA(df['Close'], timeperiod=26)
+            df['SMA_200'] = talib.SMA(df['Close'], timeperiod=200)
+            df['EMA_50'] = talib.EMA(df['Close'], timeperiod=50)
 
-        # Additional Moving Averages & Trend
-        df['SMA_200'] = talib.SMA(df['Close'], timeperiod=200)
-        df['EMA_50'] = talib.EMA(df['Close'], timeperiod=50)
+            # Momentum & Oscillator indicators
+            df['RSI'] = talib.RSI(df['Close'], timeperiod=14)
+            df['MACD'], df['MACD_signal'], df['MACD_hist'] = talib.MACD(df['Close'])
+            df['Stoch_K'], df['Stoch_D'] = talib.STOCH(df['High'], df['Low'], df['Close'])
+            df['ADX'] = talib.ADX(df['High'], df['Low'], df['Close'], timeperiod=14)
+            df['CCI'] = talib.CCI(df['High'], df['Low'], df['Close'], timeperiod=14)
+            df['WILLR'] = talib.WILLR(df['High'], df['Low'], df['Close'], timeperiod=14)
+            df['MFI'] = talib.MFI(df['High'], df['Low'], df['Close'], df['Volume'], timeperiod=14)
+            df['SAR'] = talib.SAR(df['High'], df['Low'], acceleration=0.02, maximum=0.2)
 
-        # Momentum & Oscillator indicators
-        df['RSI'] = talib.RSI(df['Close'], timeperiod=14)
-        df['MACD'], df['MACD_signal'], df['MACD_hist'] = talib.MACD(df['Close'])
-        df['Stoch_K'], df['Stoch_D'] = talib.STOCH(df['High'], df['Low'], df['Close'])
-        df['ADX'] = talib.ADX(df['High'], df['Low'], df['Close'], timeperiod=14)
-        df['CCI'] = talib.CCI(df['High'], df['Low'], df['Close'], timeperiod=14)
-        df['WILLR'] = talib.WILLR(df['High'], df['Low'], df['Close'], timeperiod=14)
-        df['MFI'] = talib.MFI(df['High'], df['Low'], df['Close'], df['Volume'], timeperiod=14)
-        df['SAR'] = talib.SAR(df['High'], df['Low'], acceleration=0.02, maximum=0.2)
+            # Volatility indicators
+            df['BB_upper'], df['BB_middle'], df['BB_lower'] = talib.BBANDS(df['Close'])
+            df['ATR'] = talib.ATR(df['High'], df['Low'], df['Close'], timeperiod=14)
 
-        # Volatility indicators
-        df['BB_upper'], df['BB_middle'], df['BB_lower'] = talib.BBANDS(df['Close'])
-        df['ATR'] = talib.ATR(df['High'], df['Low'], df['Close'], timeperiod=14)
+            # Volume indicators
+            df['OBV'] = talib.OBV(df['Close'], df['Volume'])
+            df['AD'] = talib.AD(df['High'], df['Low'], df['Close'], df['Volume'])
+        else:
+            # Pure Pandas / NumPy fallbacks
+            df['SMA_20'] = df['Close'].rolling(20).mean()
+            df['SMA_50'] = df['Close'].rolling(50).mean()
+            df['SMA_200'] = df['Close'].rolling(200).mean()
+            df['EMA_12'] = df['Close'].ewm(span=12, adjust=False).mean()
+            df['EMA_26'] = df['Close'].ewm(span=26, adjust=False).mean()
+            df['EMA_50'] = df['Close'].ewm(span=50, adjust=False).mean()
 
-        # Volume indicators
-        df['OBV'] = talib.OBV(df['Close'], df['Volume'])
-        df['AD'] = talib.AD(df['High'], df['Low'], df['Close'], df['Volume'])
+            # RSI
+            delta = df['Close'].diff()
+            gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+            loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+            rs = gain / (loss + 1e-10)
+            df['RSI'] = 100 - (100 / (1 + rs))
+
+            # MACD
+            df['MACD'] = df['EMA_12'] - df['EMA_26']
+            df['MACD_signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
+            df['MACD_hist'] = df['MACD'] - df['MACD_signal']
+
+            # Bollinger Bands
+            std_20 = df['Close'].rolling(20).std()
+            df['BB_middle'] = df['SMA_20']
+            df['BB_upper'] = df['SMA_20'] + (std_20 * 2)
+            df['BB_lower'] = df['SMA_20'] - (std_20 * 2)
+
+            # ATR
+            tr1 = df['High'] - df['Low']
+            tr2 = (df['High'] - df['Close'].shift(1)).abs()
+            tr3 = (df['Low'] - df['Close'].shift(1)).abs()
+            tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+            df['ATR'] = tr.rolling(14).mean()
+
+            # Stochastic Oscillator
+            low_14 = df['Low'].rolling(14).min()
+            high_14 = df['High'].rolling(14).max()
+            df['Stoch_K'] = 100 * ((df['Close'] - low_14) / (high_14 - low_14 + 1e-10))
+            df['Stoch_D'] = df['Stoch_K'].rolling(3).mean()
+
+            # ADX approximation
+            up_move = df['High'].diff()
+            down_move = df['Low'].diff().abs()
+            pos_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0)
+            neg_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0)
+            pdi = 100 * (pd.Series(pos_dm, index=df.index).rolling(14).mean() / (df['ATR'] + 1e-10))
+            ndi = 100 * (pd.Series(neg_dm, index=df.index).rolling(14).mean() / (df['ATR'] + 1e-10))
+            dx = 100 * ((pdi - ndi).abs() / (pdi + ndi + 1e-10))
+            df['ADX'] = dx.rolling(14).mean()
+
+            # CCI
+            tp = (df['High'] + df['Low'] + df['Close']) / 3
+            sma_tp = tp.rolling(14).mean()
+            mad_tp = tp.rolling(14).apply(lambda x: np.abs(x - x.mean()).mean())
+            df['CCI'] = (tp - sma_tp) / (0.015 * mad_tp + 1e-10)
+
+            # Williams %R
+            df['WILLR'] = -100 * ((high_14 - df['Close']) / (high_14 - low_14 + 1e-10))
+
+            # MFI
+            raw_money_flow = tp * df['Volume']
+            pos_flow = np.where(tp > tp.shift(1), raw_money_flow, 0)
+            neg_flow = np.where(tp < tp.shift(1), raw_money_flow, 0)
+            pos_mf14 = pd.Series(pos_flow, index=df.index).rolling(14).sum()
+            neg_mf14 = pd.Series(neg_flow, index=df.index).rolling(14).sum()
+            mfr = pos_mf14 / (neg_mf14 + 1e-10)
+            df['MFI'] = 100 - (100 / (1 + mfr))
+
+            # Parabolic SAR approximation (simplification using SMA_20)
+            df['SAR'] = df['SMA_20']
+
+            # OBV & AD
+            df['OBV'] = (np.sign(df['Close'].diff()).fillna(0) * df['Volume']).cumsum()
+            mf_multiplier = ((df['Close'] - df['Low']) - (df['High'] - df['Close'])) / (df['High'] - df['Low'] + 1e-10)
+            df['AD'] = (mf_multiplier * df['Volume']).cumsum()
 
         # Returns and volatility
         df['returns'] = df['Close'].pct_change()
@@ -290,39 +364,59 @@ def __(np, pd, talib):
 @app.cell
 def __(np, pd, rp):
     def optimize_portfolio(returns_data, method='HRP'):
-        """Portfolio optimization using multiple strategies"""
+        """Portfolio optimization using Riskfolio or SciPy Inverse Volatility / Sharpe fallback"""
         try:
             # Clean returns data
             returns = returns_data.dropna()
             if len(returns) < 30:
                 return None, "Insufficient data for optimization"
 
-            # Create portfolio object
-            port = rp.Portfolio(returns=returns)
+            if rp is not None:
+                # Create portfolio object with Riskfolio
+                port = rp.Portfolio(returns=returns)
 
-            if method == 'HRP':
-                # Hierarchical Risk Parity
-                port_hrp = rp.HCPortfolio(returns=returns)
-                weights = port_hrp.optimization(model='HRP', rm='MV')
-            elif method == 'Risk_Parity':
-                # Risk Parity
-                port = rp.Portfolio(returns=returns)
-                port.assets_stats(method_mu='hist', method_cov='hist')
-                weights = port.rp_optimization(model='Classic', rm='MV', hist=True)
-            elif method == 'Mean_Variance':
-                # Mean-Variance Optimization
-                port = rp.Portfolio(returns=returns)
-                port.assets_stats(method_mu='hist', method_cov='hist')
-                weights = port.optimization(model='Classic', rm='MV', obj='Sharpe', hist=True)
-            elif method == 'CVaR':
-                # CVaR Optimization
-                port = rp.Portfolio(returns=returns)
-                port.assets_stats(method_mu='hist', method_cov='hist')
-                weights = port.optimization(model='Classic', rm='CVaR', obj='Sharpe', hist=True)
+                if method == 'HRP':
+                    port_hrp = rp.HCPortfolio(returns=returns)
+                    weights = port_hrp.optimization(model='HRP', rm='MV')
+                elif method == 'Risk_Parity':
+                    port.assets_stats(method_mu='hist', method_cov='hist')
+                    weights = port.rp_optimization(model='Classic', rm='MV', hist=True)
+                elif method == 'Mean_Variance':
+                    port.assets_stats(method_mu='hist', method_cov='hist')
+                    weights = port.optimization(model='Classic', rm='MV', obj='Sharpe', hist=True)
+                elif method == 'CVaR':
+                    port.assets_stats(method_mu='hist', method_cov='hist')
+                    weights = port.optimization(model='Classic', rm='CVaR', obj='Sharpe', hist=True)
+                else:
+                    return None, f"Unknown method: {method}"
+
+                return weights, None
             else:
-                return None, f"Unknown method: {method}"
+                # Pure SciPy / NumPy Fallback Portfolio Optimization
+                num_assets = returns.shape[1]
+                cols = returns.columns
 
-            return weights, None
+                if method in ['HRP', 'Risk_Parity']:
+                    # Inverse Volatility weighting
+                    vols = returns.std()
+                    inv_vols = 1.0 / (vols + 1e-8)
+                    w = inv_vols / inv_vols.sum()
+                    weights_df = pd.DataFrame(w.values, index=cols, columns=['weights'])
+                    return weights_df, None
+                else:
+                    # Equal weighting / Maximum Sharpe ratio heuristic fallback
+                    mean_rets = returns.mean() * 252
+                    cov_matrix = returns.cov() * 252
+                    inv_cov = np.linalg.pinv(cov_matrix.values)
+                    w = np.dot(inv_cov, mean_rets.values)
+                    w = np.maximum(w, 0)
+                    if w.sum() > 0:
+                        w = w / w.sum()
+                    else:
+                        w = np.ones(num_assets) / num_assets
+
+                    weights_df = pd.DataFrame(w, index=cols, columns=['weights'])
+                    return weights_df, None
 
         except Exception as e:
             return None, f"Optimization failed: {str(e)}"
@@ -434,16 +528,10 @@ def __(np):
     return analyze_mc_results, monte_carlo_simulation
 
 @app.cell
-def __(GradientBoostingRegressor, RandomForestRegressor, Ridge, mean_absolute_error, np, pd, talib):
+def __(GradientBoostingRegressor, RandomForestRegressor, Ridge, mean_absolute_error, np, pd, calculate_technical_indicators):
     def create_ml_features(stock_data):
-        """Create machine learning features for stock prediction"""
-        df = stock_data.copy()
-
-        # Technical indicators
-        df['RSI'] = talib.RSI(df['Close'])
-        df['MACD'], _, _ = talib.MACD(df['Close'])
-        df['BB_upper'], df['BB_middle'], df['BB_lower'] = talib.BBANDS(df['Close'])
-        df['ATR'] = talib.ATR(df['High'], df['Low'], df['Close'])
+        """Create machine learning features for stock prediction with pure pandas fallback"""
+        df = calculate_technical_indicators(stock_data)
 
         # Price features
         df['returns'] = df['Close'].pct_change()
