@@ -85,12 +85,15 @@ def __(List, ThreadPoolExecutor, as_completed, mp, os, pd, time, yf):
     class FixedNSEPredictor:
         def __init__(self):
             self.equity_list = None
-            self.cache_dir = "cache"
+            self.cache_dir = "/tmp/cache"
             self.max_workers = min(8, mp.cpu_count())
             self.processed_stocks = {}
 
-            if not os.path.exists(self.cache_dir):
-                os.makedirs(self.cache_dir)
+            try:
+                if not os.path.exists(self.cache_dir):
+                    os.makedirs(self.cache_dir, exist_ok=True)
+            except Exception:
+                pass
 
         def download_single_stock_robust(self, symbol: str, period: str = "60d", retries: int = 3):
             """Robust single stock download with multiple retry strategies"""
