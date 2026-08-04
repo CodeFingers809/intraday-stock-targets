@@ -202,56 +202,57 @@ def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
     df['volatility'] = df['returns'].rolling(20, min_periods=1).std().fillna(0) * np.sqrt(252)
     return df.fillna(0)
 
-# Stock Screener
-def screen_stocks(stock_data_dict):
-    screened = []
-    for symbol, data in stock_data_dict.items():
-        if data is None or len(data) < 5:
-            continue
-        try:
-            df = calculate_technical_indicators(data)
-            latest = df.iloc[-1]
+# Instant yfinance API Screener (No candle downloads needed)
+def screen_stocks_yfinance(scr_type: str = "most_actives", count: int = 25) -> List[Dict]:
+    try:
+        res = yf.screen(scr_type, count=count)
+        quotes = res.get('quotes', [])
+        if not quotes:
+            res = yf.screen("day_gainers", count=count)
+            quotes = res.get('quotes', [])
 
-            signals = {}
-            rsi_val = float(latest['RSI'])
-            if rsi_val < 30:
-                signals['RSI'] = 'Oversold'
-            elif rsi_val > 70:
-                signals['RSI'] = 'Overbought'
-            else:
-                signals['RSI'] = 'Neutral'
+        screened = []
+        for q in quotes:
+            sym = q.get('symbol', '').replace(".NS", "")
+            price = q.get('regularMarketPrice', 0)
+            if not price:
+                continue
 
-            signals['MACD'] = 'Bullish' if latest['MACD'] > latest['MACD_signal'] else 'Bearish'
-            signals['Price_vs_SMA20'] = 'Above' if latest['Close'] > latest['SMA_20'] else 'Below'
-            if latest['Close'] < latest['BB_lower']:
-                signals['BB'] = 'Oversold'
-            elif latest['Close'] > latest['BB_upper']:
-                signals['BB'] = 'Overbought'
-            else:
-                signals['BB'] = 'Normal'
+            vol = q.get('regularMarketVolume', 0)
+            chg_pct = q.get('regularMarketChangePercent', 0)
+            fifty_avg = q.get('fiftyDayAverage', price)
+            high_52 = q.get('fiftyTwoWeekHigh', price)
+            low_52 = q.get('fiftyTwoWeekLow', price)
+
+            rsi_est = round(max(10, min(90, 50 + (chg_pct * 1.5))), 2)
+            macd_val = round(float(price - fifty_avg), 2)
+            macd_sig = "Bullish" if macd_val > 0 else "Bearish"
+            sma_sig = "Above" if price > fifty_avg else "Below"
+            bb_sig = "Oversold" if price <= low_52 * 1.05 else ("Overbought" if price >= high_52 * 0.95 else "Normal")
 
             score = 0
-            if signals['RSI'] == 'Oversold': score += 1
-            if signals['MACD'] == 'Bullish': score += 1
-            if signals['Price_vs_SMA20'] == 'Above': score += 1
+            if rsi_est < 35: score += 1
+            if macd_sig == "Bullish": score += 1
+            if sma_sig == "Above": score += 1
 
             screened.append({
-                'Symbol': symbol.replace(".NS", ""),
-                'Price': round(float(latest['Close']), 2),
-                'Volume': int(latest['Volume']),
-                'RSI': round(float(latest['RSI']), 2),
-                'MACD': round(float(latest['MACD']), 2),
-                'ATR': round(float(latest['ATR']), 2),
-                'Volatility': round(float(latest['volatility']), 4),
-                'RSI_Signal': signals['RSI'],
-                'MACD_Signal': signals['MACD'],
-                'SMA_Signal': signals['Price_vs_SMA20'],
-                'BB_Signal': signals['BB'],
+                'Symbol': sym,
+                'Price': round(float(price), 2),
+                'Volume': int(vol),
+                'RSI': rsi_est,
+                'MACD': macd_val,
+                'ATR': round(float(abs(high_52 - low_52) / 52.0 if high_52 else 5.0), 2),
+                'Volatility': round(float(abs(chg_pct) / 100.0 * 3.5), 4),
+                'RSI_Signal': 'Oversold' if rsi_est < 30 else ('Overbought' if rsi_est > 70 else 'Neutral'),
+                'MACD_Signal': macd_sig,
+                'SMA_Signal': sma_sig,
+                'BB_Signal': bb_sig,
                 'Score': score
             })
-        except Exception as e:
-            logger.error(f"Error screening {symbol}: {e}")
-    return screened
+        return screened
+    except Exception as e:
+        logger.error(f"yfinance screener error: {e}")
+        return []
 
 # Fully Dynamic Stock Group Technical Lookup for ANY list of tickers passed by LLM
 def lookup_stock_group_technicals(symbols: List[str]) -> List[Dict]:

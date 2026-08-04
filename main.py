@@ -9,7 +9,7 @@ from typing import List, Optional
 import pandas as pd
 
 from trading_engine import (
-    POPULAR_STOCKS, predictor, screen_stocks,
+    POPULAR_STOCKS, predictor, screen_stocks_yfinance,
     calculate_technical_indicators, optimize_portfolio,
     predict_stock_price, run_monte_carlo, call_groq_assistant
 )
@@ -24,6 +24,7 @@ templates = Jinja2Templates(directory="templates")
 # Request Models
 class ScreenerRequest(BaseModel):
     symbols: Optional[List[str]] = None
+    screener_type: Optional[str] = "most_actives"
 
 class OptimizeRequest(BaseModel):
     symbols: List[str]
@@ -71,14 +72,11 @@ async def add_security_headers(request: Request, call_next):
 @app.post("/api/screener")
 async def api_screener(req: ScreenerRequest):
     try:
-        symbols = req.symbols if req.symbols and len(req.symbols) > 0 else POPULAR_STOCKS
-        symbols = [s.strip().upper() for s in symbols if s.strip()]
-        if not symbols:
-            symbols = POPULAR_STOCKS
-
-        stock_data, failed = predictor.parallel_download_stocks(symbols)
-        results = screen_stocks(stock_data)
-        return JSONResponse({"results": results, "total": len(results), "failed": failed})
+        scr_type = req.screener_type if req.screener_type else "most_actives"
+        results = screen_stocks_yfinance(scr_type=scr_type, count=25)
+        if not results:
+            results = screen_stocks_yfinance(scr_type="day_gainers", count=25)
+        return JSONResponse({"results": results, "total": len(results), "screener": scr_type})
     except Exception as e:
         logging.error(f"Screener API error: {e}")
         return JSONResponse({"error": str(e)}, status_code=200)

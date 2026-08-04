@@ -76,17 +76,26 @@
         <section id="sec-screener" class="tab-sec space-y-6">
             <div class="glass-card rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
                 <div>
-                    <h2 class="text-lg font-semibold text-blue-400">📊 Market Stock Screener</h2>
-                    <p class="text-xs text-gray-400 mt-1">Screen top NSE liquid stocks for trading opportunities using technical analysis indicators.</p>
+                    <h2 class="text-lg font-semibold text-blue-400">📊 yfinance Instant Market Screener</h2>
+                    <p class="text-xs text-gray-400 mt-1">Instant real-time stock screener powered directly by yfinance API query engine.</p>
                 </div>
-                <button onclick="runScreener()" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center space-x-2">
-                    <span>🔍 Run Market Screener</span>
-                </button>
+                <div class="flex items-center space-x-3">
+                    <select id="screener-type" class="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-blue-500">
+                        <option value="most_actives">🔥 Most Active Stocks</option>
+                        <option value="day_gainers">🚀 Top Day Gainers</option>
+                        <option value="day_losers">📉 Top Day Losers</option>
+                        <option value="growth_technology_stocks">⚡ Growth Tech Stocks</option>
+                        <option value="undervalued_large_caps">💎 Undervalued Large Caps</option>
+                    </select>
+                    <button onclick="runScreener()" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center space-x-2">
+                        <span>🔍 Run Screener</span>
+                    </button>
+                </div>
             </div>
 
             <!-- Table Container -->
             <div class="glass-card rounded-2xl p-6 overflow-x-auto">
-                <div id="screener-loading" class="hidden text-center py-8 text-blue-400 animate-pulse">Downloading stock data and calculating indicators...</div>
+                <div id="screener-loading" class="hidden text-center py-8 text-blue-400 animate-pulse">Querying yfinance market screener API directly...</div>
                 <table class="w-full text-left border-collapse text-sm">
                     <thead>
                         <tr class="border-b border-gray-800 text-gray-400 text-xs uppercase">
@@ -102,7 +111,7 @@
                         </tr>
                     </thead>
                     <tbody id="screener-tbody">
-                        <tr><td colspan="9" class="text-center py-8 text-gray-500">Click "Run Market Screener" to scan NSE stock opportunities.</td></tr>
+                        <tr><td colspan="9" class="text-center py-8 text-gray-500">Click "Run Screener" to query live yfinance market screener.</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -353,12 +362,12 @@
                 <span class="text-xl">🤖</span>
                 <div>
                     <h3 class="text-md font-semibold text-indigo-300">Groq AI Market Copilot (Tool-Calling Enabled)</h3>
-                    <p class="text-xs text-gray-400">Ask questions e.g., "How is the fmcg sector doing in the latest quarter?" or "How is the defence sector doing now?"</p>
+                    <p class="text-xs text-gray-400">Ask questions e.g., "How is the fmcg sector doing in the latest quarter?" or "How is Reliance doing now?"</p>
                 </div>
             </div>
 
             <div class="flex space-x-2">
-                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., How is the fmcg sector doing in the latest quarter?)" 
+                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., How is Reliance doing now?)" 
                        class="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
                        onkeypress="if(event.key === 'Enter') sendGroqQuery()">
                 <button onclick="sendGroqQuery()" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-indigo-600/30">
@@ -442,6 +451,7 @@
         async function runScreener() {
             const tbody = document.getElementById('screener-tbody');
             const loading = document.getElementById('screener-loading');
+            const screenerType = document.getElementById('screener-type').value;
             
             tbody.innerHTML = '';
             loading.classList.remove('hidden');
@@ -449,7 +459,7 @@
             const data = await safeFetchJson('/api/screener', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({})
+                body: JSON.stringify({ screener_type: screenerType })
             });
 
             loading.classList.add('hidden');
@@ -483,7 +493,7 @@
                             <td class="py-3 px-4 font-semibold ${macdColor}">${row.MACD} (${row.MACD_Signal})</td>
                             <td class="py-3 px-4 text-gray-300">₹${row.ATR}</td>
                             <td class="py-3 px-4 text-gray-300">${annVolPct}</td>
-                            <td class="py-3 px-4 text-xs text-gray-400">RSI: ${row.RSI_Signal} | MACD: ${row.MACD_Signal} | SMA20: ${row.SMA_Signal}</td>
+                            <td class="py-3 px-4 text-xs text-gray-400">RSI: ${row.RSI_Signal} | MACD: ${row.MACD_Signal} | SMA: ${row.SMA_Signal}</td>
                             <td class="py-3 px-4 font-bold text-blue-400">+${row.Score}</td>
                         </tr>
                     `;
@@ -513,7 +523,7 @@
                     margin: { t: 20, b: 40, l: 40, r: 20 }
                 });
 
-                showGlobalSummary(`**Market Screening Executed**: Total Screened: **${data.results.length} Stocks** | Oversold: **${oversold}** | Overbought: **${overbought}** | Highest Volume Symbol: **${topVol.Symbol}**.`);
+                showGlobalSummary(`**yfinance Instant Market Screener**: Query: **${screenerType}** | Total Results: **${data.results.length} Stocks** | Oversold: **${oversold}** | Overbought: **${overbought}**.`);
             } else {
                 tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-400">No stocks passed screening criteria.</td></tr>`;
             }
