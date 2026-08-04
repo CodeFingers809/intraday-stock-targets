@@ -54,8 +54,9 @@ class GroqRequest(BaseModel):
 @app.get("/", response_class=HTMLResponse)
 async def index_view(request: Request):
     return templates.TemplateResponse(
-        "index.html",
-        {"request": request, "tracker": api_tracker}
+        request=request,
+        name="index.html",
+        context={"tracker": api_tracker}
     )
 
 # Security Middleware & HTTP Headers
