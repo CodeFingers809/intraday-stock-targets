@@ -77,24 +77,25 @@ class FixedNSEPredictor:
             pass
 
     def download_single_stock_robust(self, symbol: str, period: str = "1y", retries: int = 3):
-        if not symbol.endswith(".NS"):
-            symbol = symbol + ".NS"
+        symbol_clean = symbol.strip().upper()
+        if not symbol_clean.endswith(".NS"):
+            symbol_clean = symbol_clean + ".NS"
 
         norm_period = normalize_period(period)
 
         for attempt in range(retries):
             try:
-                ticker = yf.Ticker(symbol)
+                ticker = yf.Ticker(symbol_clean)
                 data = ticker.history(period=norm_period, auto_adjust=True, actions=False)
                 if not data.empty and len(data) >= 5:
                     return data
 
                 if attempt == 1:
-                    data = yf.download(symbol, period=norm_period, progress=False, auto_adjust=True)
+                    data = yf.download(symbol_clean, period=norm_period, progress=False, auto_adjust=True)
                     if not data.empty and len(data) >= 5:
                         return data
             except Exception as e:
-                logger.warning(f"Download attempt {attempt+1} failed for {symbol}: {e}")
+                logger.warning(f"Download attempt {attempt+1} failed for {symbol_clean}: {e}")
                 time.sleep(0.1 * (attempt + 1))
         return None
 
@@ -126,18 +127,6 @@ POPULAR_STOCKS = [
     "MARUTI", "ASIANPAINT", "ULTRACEMCO", "WIPRO", "ADANIPORTS",
     "TATAMOTORS", "POWERGRID", "NTPC"
 ]
-
-SECTOR_PRESETS = {
-    "DEFENCE": ["HAL", "BEL", "BHEL", "MIDHANI", "BDL", "MAZDOCK", "COCHINSHIP", "DATAPATTNS", "PARAS", "SOLARINDS"],
-    "FMCG": ["ITC", "HINDUNILVR", "NESTLEIND", "BRITANNIA", "TATACONSUM", "DABUR", "MARICO", "GODREJCP", "COLPAL", "VBL"],
-    "IT": ["TCS", "INFY", "HCLTECH", "WIPRO", "TECHM", "LTIM", "COFORGE", "PERSISTENT", "MPHASIS", "LTTS"],
-    "BANKING": ["HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "INDUSINDBK", "BANKBARODA", "PNB", "FEDERALBNK", "IDFCFIRSTB"],
-    "AUTO": ["TATAMOTORS", "MARUTI", "M&M", "BAJAJ-AUTO", "HEROMOTOCO", "EICHERMOT", "TVSMOTOR", "BHARATFORG", "BOSCHLTD", "MOTHERSON"],
-    "ENERGY": ["RELIANCE", "NTPC", "POWERGRID", "ONGC", "BPCL", "IOC", "GAIL", "ADANIGREEN", "TATAPOWER", "COALINDIA"],
-    "PHARMA": ["SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP", "MANKIND", "TORNTPHARM", "LUPIN", "ZYDUSLIFE", "AUROPHARMA"],
-    "METAL": ["TATASTEEL", "JSWSTEEL", "HINDALCO", "COALINDIA", "VEDL", "JINDALSTEL", "NMDC", "SAIL", "NATIONALUM"],
-    "REALTY": ["DLF", "LODHA", "GODREJPROP", "OBERREALTY", "PHOENIXLTD", "PRESTIGE", "BRIGADE"]
-}
 
 # Technical Indicators Calculation
 def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
@@ -264,18 +253,10 @@ def screen_stocks(stock_data_dict):
             logger.error(f"Error screening {symbol}: {e}")
     return screened
 
-# Stock Group Technical Lookup (for 1 to 10 stocks or Sector query)
+# Fully Dynamic Stock Group Technical Lookup for ANY list of tickers passed by LLM
 def lookup_stock_group_technicals(symbols: List[str]) -> List[Dict]:
-    expanded_symbols = []
-    for s in symbols:
-        s_upper = s.strip().upper()
-        if s_upper in SECTOR_PRESETS:
-            expanded_symbols.extend(SECTOR_PRESETS[s_upper])
-        else:
-            expanded_symbols.append(s_upper)
-
-    # Limit to max 10 symbols
-    target_symbols = list(dict.fromkeys(expanded_symbols))[:10]
+    clean_symbols = [s.strip().upper() for s in symbols if s.strip()]
+    target_symbols = list(dict.fromkeys(clean_symbols))[:10]
 
     stock_data, failed = predictor.parallel_download_stocks(target_symbols, period="3mo")
 
@@ -586,14 +567,14 @@ GROQ_TOOLS = [
         "type": "function",
         "function": {
             "name": "lookup_stock_group_technicals",
-            "description": "Fetches live price, 1-day % change, 1-month % return, Volume, RSI (14), MACD signal, ATR, SMA 20/50, and Volatility for 1 to 10 stock tickers OR sector keywords like 'DEFENCE', 'FMCG', 'IT', 'BANKING', 'AUTO', 'ENERGY', 'PHARMA', 'METAL', 'REALTY' using yfinance API.",
+            "description": "Fetches live price, 1-day % change, 1-month % return, Volume, RSI (14), MACD signal, ATR, SMA 20/50, and Volatility for ANY list of 1 to 10 NSE stock tickers. YOU (the model) must choose the appropriate NSE stock ticker symbols for any company, sector, or group requested e.g. FMCG=['ITC', 'HINDUNILVR', 'NESTLEIND', 'BRITANNIA'], Defence=['HAL', 'BEL', 'BHEL', 'MIDHANI'], Reliance=['RELIANCE'], Tata=['TATAMOTORS', 'TCS', 'TATASTEEL'], etc.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbols": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of 1 to 10 NSE stock tickers (e.g. ['ITC', 'HINDUNILVR']) OR sector keywords e.g. ['FMCG'] or ['DEFENCE']"
+                        "description": "List of 1 to 10 NSE stock ticker symbols chosen by the AI model (e.g. ['RELIANCE'] or ['ITC', 'HINDUNILVR', 'NESTLEIND', 'BRITANNIA', 'TATACONSUM'])"
                     }
                 },
                 "required": ["symbols"]
@@ -604,14 +585,14 @@ GROQ_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_portfolio_optimization",
-            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers (or sector list like FMCG or Defence stocks) using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
+            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbols": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of NSE stock tickers e.g. ['ITC', 'HINDUNILVR', 'NESTLEIND']"
+                        "description": "List of NSE stock tickers chosen by the model (e.g. ['HAL', 'BEL', 'BHEL', 'MIDHANI'])"
                     },
                     "method": {
                         "type": "string",
@@ -633,7 +614,7 @@ GROQ_TOOLS = [
                 "properties": {
                     "symbol": {
                         "type": "string",
-                        "description": "NSE stock ticker symbol e.g. 'ITC', 'HAL', 'BEL', 'RELIANCE'"
+                        "description": "NSE stock ticker symbol chosen by the model (e.g. 'RELIANCE', 'HAL', 'ITC')"
                     },
                     "days": {
                         "type": "integer",
@@ -658,13 +639,15 @@ def call_groq_assistant(prompt: str, context_str: str, client_ip: str = "global"
     try:
         client = Groq(api_key=api_key)
         system_prompt = (
-            "You are Groq AI Technical Market Assistant & Quantitative Copilot for Indian Stock Market (NSE).\n"
-            "You have tool-calling access to real-time market data:\n"
-            "1. `lookup_stock_group_technicals`: Fetch prices, day % change, month % return, Volume, RSI, MACD, ATR, and Volatility for 1 to 10 stock tickers OR sector keywords e.g. ['FMCG'], ['DEFENCE'], ['IT'], ['BANKING'], ['AUTO'], ['ENERGY'], ['PHARMA'], ['METAL'], ['REALTY'].\n"
+            "You are Groq AI Technical Market Assistant & Lead Quantitative Analyst for Indian Stock Market (NSE).\n"
+            "You have direct yfinance tool-calling access to real-time market data:\n"
+            "1. `lookup_stock_group_technicals`: Fetch prices, day % change, month % return, Volume, RSI, MACD, ATR, and Volatility for ANY list of 1 to 10 stock tickers. YOU (the model) select the appropriate ticker symbols for any stock, sector, or company query e.g. Reliance=['RELIANCE'], FMCG=['ITC', 'HINDUNILVR', 'NESTLEIND', 'BRITANNIA', 'TATACONSUM', 'DABUR', 'MARICO', 'GODREJCP'], Defence=['HAL', 'BEL', 'BHEL', 'MIDHANI', 'BDL', 'MAZDOCK'], IT=['TCS', 'INFY', 'HCLTECH', 'WIPRO', 'TECHM'], Banking=['HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK'], Auto=['TATAMOTORS', 'MARUTI', 'M&M'], Energy=['RELIANCE', 'NTPC', 'POWERGRID'], etc.\n"
             "2. `run_portfolio_optimization`: Calculate exact mathematical HRP/Risk Parity/Sharpe optimal weights for any list of stocks.\n"
             "3. `run_ml_stock_forecast`: Run Random Forest, Gradient Boosting, and Ridge ML price forecast for any ticker.\n\n"
-            "MANDATORY DIRECTIVE: WHEN THE USER ASKS ABOUT ANY SECTOR (e.g. FMCG, Defence, IT, Banking, Auto, Energy, Pharma, Metal, Realty) OR ANY GROUP OF STOCKS, YOU MUST ALWAYS CALL `lookup_stock_group_technicals` WITH THE SECTOR NAME IN ARRAY (e.g. ['FMCG'] or ['DEFENCE']) OR TICKERS TO GET LIVE YFINANCE MARKET DATA BEFORE ANSWERING. NEVER SAY YOU DON'T HAVE REAL-TIME DATA—ALWAYS CALL THE TOOL TO FETCH THE LIVE DATA!\n"
-            "Format your answer cleanly in Markdown with bold titles, bullet points, and exact numbers."
+            "CRITICAL RULES YOU MUST STRICTLY FOLLOW:\n"
+            "1. MANDATORY TOOL CALLING: WHEN THE USER ASKS ABOUT ANY STOCK, COMPANY (e.g. 'how is reliamce now', 'how is TCS'), OR SECTOR (e.g. FMCG, Defence, IT, Banking, Auto, Energy, etc.), YOU MUST INSTANTLY CALL `lookup_stock_group_technicals` WITH THE PROPER NSE TICKER SYMBOLS (e.g. ['RELIANCE'] or ['ITC', 'HINDUNILVR', 'NESTLEIND']) TO GET LIVE MARKET DATA BEFORE ANSWERING.\n"
+            "2. ABSOLUTELY NO INTERNAL FUNCTION NAMES IN RESPONSES: DO NOT REVEAL OR MENTION RAW TOOL/FUNCTION NAMES (like 'lookup_stock_group_technicals', 'run_portfolio_optimization', 'run_ml_stock_forecast') IN YOUR TEXT OUTPUT TO THE USER. Speak naturally as an institutional market analyst.\n"
+            "3. FORMATTING: Present metrics, prices, RSI, MACD, and trends cleanly in Markdown with bold key numbers and bullet points."
         )
 
         sanitized_context = str(context_str)[:1200] if context_str else "No active dashboard context."
@@ -693,16 +676,13 @@ def call_groq_assistant(prompt: str, context_str: str, client_ip: str = "global"
                 func_args = json.loads(tool_call.function.arguments)
 
                 if func_name == "lookup_stock_group_technicals":
-                    symbols = func_args.get("symbols", ["FMCG"])
+                    symbols = func_args.get("symbols", ["RELIANCE"])
                     technicals_res = lookup_stock_group_technicals(symbols)
                     tool_output = json.dumps(technicals_res)
 
                 elif func_name == "run_portfolio_optimization":
-                    symbols = func_args.get("symbols", ["ITC", "HINDUNILVR", "NESTLEIND"])
+                    symbols = func_args.get("symbols", ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK"])
                     method = func_args.get("method", "HRP")
-
-                    if len(symbols) == 1 and symbols[0].upper() in SECTOR_PRESETS:
-                        symbols = SECTOR_PRESETS[symbols[0].upper()][:5]
 
                     stock_data, _ = predictor.parallel_download_stocks(symbols, period="1y")
                     returns_dict = {sym: data['Close'].pct_change() for sym, data in stock_data.items() if data is not None and not data.empty}
@@ -712,7 +692,7 @@ def call_groq_assistant(prompt: str, context_str: str, client_ip: str = "global"
                     tool_output = json.dumps(compact_tool_output(opt_res) if not err else {"error": err})
 
                 elif func_name == "run_ml_stock_forecast":
-                    symbol = func_args.get("symbol", "ITC")
+                    symbol = func_args.get("symbol", "RELIANCE")
                     days = func_args.get("days", 5)
                     data = predictor.download_single_stock_robust(symbol, period="1y")
                     pred_res, err = predict_stock_price(data, prediction_days=days) if data is not None else (None, "Failed data download")
