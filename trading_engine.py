@@ -7,9 +7,6 @@ from typing import List, Dict, Optional
 import numpy as np
 import pandas as pd
 import yfinance as yf
-import plotly.express as px
-import plotly.graph_objs as go
-from plotly.subplots import make_subplots
 from scipy import stats
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 from sklearn.linear_model import Ridge
@@ -21,11 +18,9 @@ from groq import Groq
 
 load_dotenv()
 
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("trading_engine")
 
-# Rate limit tracker for Groq AI
 api_tracker = {'count': 0, 'limit': 25}
 
 def check_rate_limit() -> tuple[bool, str]:
@@ -33,7 +28,6 @@ def check_rate_limit() -> tuple[bool, str]:
         return False, f"⚠️ Rate limit reached ({api_tracker['limit']} calls limit for hobby mode). Please try again later."
     return True, ""
 
-# Data Predictor & Fetcher
 class FixedNSEPredictor:
     def __init__(self):
         self.cache_dir = "/tmp/cache"
@@ -91,7 +85,6 @@ POPULAR_STOCKS = [
     "TATAMOTORS", "POWERGRID", "NTPC"
 ]
 
-# Technical Indicators Pure Pandas Fallback
 def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
     df = data.copy()
     df['SMA_20'] = df['Close'].rolling(20).mean()
@@ -137,7 +130,6 @@ def calculate_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
     df['volatility'] = df['returns'].rolling(20).std() * np.sqrt(252)
     return df
 
-# Stock Screener
 def screen_stocks(stock_data_dict, min_volume=100000):
     screened = []
     for symbol, data in stock_data_dict.items():
@@ -161,7 +153,6 @@ def screen_stocks(stock_data_dict, min_volume=100000):
             signals['MACD'] = 'Bullish' if latest['MACD'] > latest['MACD_signal'] else 'Bearish'
             signals['Price_vs_SMA20'] = 'Above' if latest['Close'] > latest['SMA_20'] else 'Below'
 
-            # Value score calculation (-2 to +2)
             score = 0
             if signals['RSI'] == 'Oversold': score += 1
             if signals['MACD'] == 'Bullish': score += 1
@@ -184,7 +175,6 @@ def screen_stocks(stock_data_dict, min_volume=100000):
             logger.error(f"Error screening {symbol}: {e}")
     return screened
 
-# Portfolio Optimizer
 def optimize_portfolio(returns_data, method='HRP'):
     try:
         returns = returns_data.dropna()
@@ -211,7 +201,6 @@ def optimize_portfolio(returns_data, method='HRP'):
                 w = np.ones(num_assets) / num_assets
             weights = dict(zip(cols, w))
 
-        # Metrics calculation
         portfolio_returns = returns.dot(pd.Series(weights))
         ann_return = float(portfolio_returns.mean() * 252)
         ann_vol = float(portfolio_returns.std() * np.sqrt(252))
@@ -234,7 +223,6 @@ def optimize_portfolio(returns_data, method='HRP'):
     except Exception as e:
         return None, str(e)
 
-# Price Predictor
 def predict_stock_price(stock_data, prediction_days=5):
     try:
         df = calculate_technical_indicators(stock_data).dropna()
@@ -264,7 +252,6 @@ def predict_stock_price(stock_data, prediction_days=5):
         ensemble_pred = float((pred_rf * 0.4) + (pred_gb * 0.4) + (pred_ridge * 0.2))
         current_price = float(df['Close'].iloc[-1])
 
-        # Generate future price path
         trend = (ensemble_pred - current_price) / prediction_days
         future_dates = [ (df.index[-1] + pd.Timedelta(days=i+1)).strftime('%Y-%m-%d') for i in range(prediction_days) ]
         future_prices = [ round(current_price + (trend * (i+1)), 2) for i in range(prediction_days) ]
@@ -288,7 +275,6 @@ def predict_stock_price(stock_data, prediction_days=5):
     except Exception as e:
         return None, str(e)
 
-# Monte Carlo Simulation
 def run_monte_carlo(initial_balance=100000, win_rate=0.55, reward_risk=1.5, risk_pct=0.02, trade_count=100, num_simulations=500):
     results = []
     max_dds = []
@@ -324,7 +310,54 @@ def run_monte_carlo(initial_balance=100000, win_rate=0.55, reward_risk=1.5, risk
         'max_drawdown_95_pct': round(float(np.percentile(max_dds, 95)) * 100, 2)
     }
 
-# Groq AI Assistance
+# Tool Definitions for Groq Function Calling
+GROQ_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_portfolio_optimization",
+            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbols": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of NSE stock tickers e.g. ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK']"
+                    },
+                    "method": {
+                        "type": "string",
+                        "enum": ["HRP", "Risk_Parity", "Mean_Variance"],
+                        "description": "Portfolio optimization algorithm"
+                    }
+                },
+                "required": ["symbols"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_ml_stock_forecast",
+            "description": "Runs RandomForest, GradientBoosting, and Ridge ensemble ML model to forecast exact target price and R2 score for an NSE stock ticker.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "NSE stock ticker symbol e.g. 'EIEL' or 'RELIANCE'"
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Number of days ahead to forecast (1 to 30)"
+                    }
+                },
+                "required": ["symbol"]
+            }
+        }
+    }
+]
+
 def call_groq_assistant(prompt: str, context_str: str) -> str:
     allowed, msg = check_rate_limit()
     if not allowed:
@@ -337,20 +370,74 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
     try:
         client = Groq(api_key=api_key)
         system_prompt = (
-            "You are Groq AI Technical Market Assistant & Copilot for Indian Stock Market (NSE).\n"
-            "You have full context of the active trading tab metrics.\n"
-            "Provide concise, crisp, professional trading insights, support/resistance levels, and clear risk management advice."
+            "You are Groq AI Technical Market Assistant & Quantitative Copilot for Indian Stock Market (NSE).\n"
+            "You have tool-calling access to run mathematical portfolio optimization (`run_portfolio_optimization`) and ML price forecasting (`run_ml_stock_forecast`).\n"
+            "WHEN THE USER ASKS TO OPTIMIZE A PORTFOLIO OR EVALUATE A LIST OF STOCKS, YOU MUST EXPLICITLY CALL THE `run_portfolio_optimization` TOOL TO GET REAL MATHEMATICAL WEIGHTS RATHER THAN GUESSING STATIC PERCENTAGES.\n"
+            "Reference the computed exact weights, Sharpe ratios, RSI, MACD, and risk metrics in your answer."
         )
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"Active Screen Context:\n{context_str}\n\nUser Question:\n{prompt}"}
+        ]
+
         response = client.chat.completions.create(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Context metrics:\n{context_str}\n\nUser Question:\n{prompt}"}
-            ],
-            model="compound-3b-70b-instruct" if "compound" in prompt.lower() else "llama-3.3-70b-versatile",
-            temperature=0.3,
-            max_tokens=600
+            messages=messages,
+            model="llama-3.3-70b-versatile",
+            tools=GROQ_TOOLS,
+            tool_choice="auto",
+            temperature=0.2,
+            max_tokens=800
         )
+
+        response_message = response.choices[0].message
+        tool_calls = response_message.tool_calls
+
+        if tool_calls:
+            messages.append(response_message)
+            for tool_call in tool_calls:
+                func_name = tool_call.function.name
+                func_args = json.loads(tool_call.function.arguments)
+
+                if func_name == "run_portfolio_optimization":
+                    symbols = func_args.get("symbols", ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK"])
+                    method = func_args.get("method", "HRP")
+
+                    stock_data, _ = predictor.parallel_download_stocks(symbols, period="1y")
+                    returns_dict = {sym: data['Close'].pct_change() for sym, data in stock_data.items() if data is not None and not data.empty}
+                    returns_df = pd.DataFrame(returns_dict)
+                    opt_res, err = optimize_portfolio(returns_df, method=method)
+
+                    tool_output = json.dumps(opt_res if not err else {"error": err})
+
+                elif func_name == "run_ml_stock_forecast":
+                    symbol = func_args.get("symbol", "RELIANCE")
+                    days = func_args.get("days", 5)
+                    data = predictor.download_single_stock_robust(symbol, period="1y")
+                    pred_res, err = predict_stock_price(data, prediction_days=days) if data is not None else (None, "Failed data download")
+
+                    tool_output = json.dumps(pred_res if not err else {"error": err})
+                else:
+                    tool_output = json.dumps({"error": "Unknown tool"})
+
+                messages.append({
+                    "tool_call_id": tool_call.id,
+                    "role": "tool",
+                    "name": func_name,
+                    "content": tool_output
+                })
+
+            second_response = client.chat.completions.create(
+                messages=messages,
+                model="llama-3.3-70b-versatile",
+                temperature=0.2,
+                max_tokens=800
+            )
+            api_tracker['count'] += 1
+            return second_response.choices[0].message.content
+
         api_tracker['count'] += 1
-        return response.choices[0].message.content
+        return response_message.content
+
     except Exception as e:
         return f"⚠️ Groq API Call Failed: {str(e)}"

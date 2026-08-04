@@ -5,9 +5,6 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from typing import List, Optional
-import plotly.graph_objs as go
-import plotly.express as px
-from plotly.subplots import make_subplots
 
 from trading_engine import (
     POPULAR_STOCKS, predictor, screen_stocks,
@@ -93,7 +90,6 @@ async def api_optimize(req: OptimizeRequest):
         if data is not None and not data.empty:
             returns_dict[sym] = data['Close'].pct_change()
             
-    returns_df = returns_dict if isinstance(returns_dict, type(returns_dict)) else None
     import pandas as pd
     returns_df = pd.DataFrame(returns_dict)
     
@@ -124,20 +120,99 @@ async def api_manual(req: ManualRequest):
     df = calculate_technical_indicators(data).dropna()
     latest = df.iloc[-1]
 
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.03, subplot_titles=(f'{sym} Price & Moving Averages', 'RSI (14)'), row_width=[0.2, 0.8])
-    fig.add_trace(go.Candlestick(x=df.index, open=df['Open'], high=df['High'], low=df['Low'], close=df['Close'], name='OHLC'), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.index, y=df['SMA_20'], line=dict(color='orange', width=1), name='SMA 20'), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.index, y=df['SMA_50'], line=dict(color='blue', width=1), name='SMA 50'), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.index, y=df['RSI'], line=dict(color='purple', width=1.5), name='RSI'), row=2, col=1)
+    # Convert timestamps and numpy arrays into clean JSON serializable structures
+    dates = [d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d) for d in df.index]
 
-    chart_json = fig.to_json()
+    candlestick_data = [
+        {
+            "type": "candlestick",
+            "x": dates,
+            "open": [round(float(v), 2) for v in df['Open']],
+            "high": [round(float(v), 2) for v in df['High']],
+            "low": [round(float(v), 2) for v in df['Low']],
+            "close": [round(float(v), 2) for v in df['Close']],
+            "name": f"{sym} Price"
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['SMA_20']],
+            "line": {"color": "orange", "width": 1},
+            "name": "SMA 20"
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['SMA_50']],
+            "line": {"color": "#3b82f6", "width": 1},
+            "name": "SMA 50"
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['BB_upper']],
+            "line": {"color": "rgba(255,255,255,0.3)", "width": 1, "dash": "dot"},
+            "name": "BB Upper"
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['BB_lower']],
+            "line": {"color": "rgba(255,255,255,0.3)", "width": 1, "dash": "dot"},
+            "name": "BB Lower"
+        }
+    ]
+
+    rsi_data = [
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['RSI']],
+            "line": {"color": "#a855f7", "width": 1.5},
+            "name": "RSI (14)"
+        }
+    ]
+
+    macd_data = [
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['MACD']],
+            "line": {"color": "#10b981", "width": 1.5},
+            "name": "MACD"
+        },
+        {
+            "type": "scatter",
+            "mode": "lines",
+            "x": dates,
+            "y": [round(float(v), 2) for v in df['MACD_signal']],
+            "line": {"color": "#f43f5e", "width": 1.5},
+            "name": "MACD Signal"
+        }
+    ]
+
     return JSONResponse({
-        "candlestick": chart_json,
+        "candlestick": candlestick_data,
+        "rsi": rsi_data,
+        "macd": macd_data,
         "metrics": {
             "Close": round(float(latest['Close']), 2),
+            "SMA_20": round(float(latest['SMA_20']), 2),
+            "SMA_50": round(float(latest['SMA_50']), 2),
+            "SMA_200": round(float(latest['SMA_200']), 2),
             "RSI": round(float(latest['RSI']), 2),
             "MACD": round(float(latest['MACD']), 2),
-            "ATR": round(float(latest['ATR']), 2)
+            "MACD_Signal": round(float(latest['MACD_signal']), 2),
+            "ATR": round(float(latest['ATR']), 2),
+            "BB_Upper": round(float(latest['BB_upper']), 2),
+            "BB_Lower": round(float(latest['BB_lower']), 2),
+            "Volatility": f"{round(float(latest['volatility'])*100, 1)}%"
         }
     })
 
