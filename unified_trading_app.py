@@ -9,17 +9,11 @@ def __():
     import numpy as np
     import pandas as pd
     import yfinance as yf
-    import talib
-    import matplotlib.pyplot as plt
     import plotly.graph_objs as go
     import plotly.express as px
     from plotly.subplots import make_subplots
-    import seaborn as sns
     from scipy import stats
     from scipy.fft import fft
-    from arch import arch_model
-    from hurst import compute_Hc
-    import riskfolio as rp
     from sklearn.preprocessing import StandardScaler, RobustScaler
     from sklearn.cluster import KMeans
     from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
@@ -42,6 +36,29 @@ def __():
     from dotenv import load_dotenv
     from groq import Groq
     load_dotenv()
+
+    try:
+        import talib
+    except ImportError:
+        talib = None
+
+    try:
+        from arch import arch_model
+    except ImportError:
+        arch_model = None
+
+    try:
+        from hurst import compute_Hc
+    except ImportError:
+        compute_Hc = None
+
+    try:
+        import riskfolio as rp
+    except ImportError:
+        rp = None
+
+    import matplotlib.pyplot as plt
+    import seaborn as sns
 
     api_tracker = {'count': 0, 'limit': 25}
 
