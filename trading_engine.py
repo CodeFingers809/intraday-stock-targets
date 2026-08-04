@@ -22,13 +22,35 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("trading_engine")
 
-# Rate limit tracker for Groq AI
-api_tracker = {'count': 0, 'limit': 25}
+RATE_LIMIT_FILE = "/tmp/server_rate_limit.json"
+MAX_SERVER_QUOTA = 25
 
-def check_rate_limit() -> Tuple[bool, str]:
-    if api_tracker['count'] >= api_tracker['limit']:
-        return False, f"⚠️ Rate limit reached ({api_tracker['limit']} calls limit for hobby mode). Please try again later."
-    return True, ""
+def check_and_increment_server_quota(ip_address: str = "global") -> Tuple[bool, int, str]:
+    try:
+        data = {}
+        if os.path.exists(RATE_LIMIT_FILE):
+            try:
+                with open(RATE_LIMIT_FILE, "r") as f:
+                    data = json.load(f)
+            except Exception:
+                data = {}
+        
+        current_count = data.get(ip_address, 0)
+        global_count = data.get("global_total", 0)
+
+        if current_count >= MAX_SERVER_QUOTA or global_count >= MAX_SERVER_QUOTA * 5:
+            return False, current_count, "QUOTA_EXCEEDED"
+
+        data[ip_address] = current_count + 1
+        data["global_total"] = global_count + 1
+
+        with open(RATE_LIMIT_FILE, "w") as f:
+            json.dump(data, f)
+
+        return True, current_count + 1, ""
+    except Exception as e:
+        logger.error(f"Error checking rate limit file: {e}")
+        return True, 0, ""
 
 def normalize_period(period: str) -> str:
     period_map = {
@@ -107,11 +129,14 @@ POPULAR_STOCKS = [
 
 SECTOR_PRESETS = {
     "DEFENCE": ["HAL", "BEL", "BHEL", "MIDHANI", "BDL", "MAZDOCK", "COCHINSHIP", "DATAPATTNS", "PARAS", "SOLARINDS"],
+    "FMCG": ["ITC", "HINDUNILVR", "NESTLEIND", "BRITANNIA", "TATACONSUM", "DABUR", "MARICO", "GODREJCP", "COLPAL", "VBL"],
     "IT": ["TCS", "INFY", "HCLTECH", "WIPRO", "TECHM", "LTIM", "COFORGE", "PERSISTENT", "MPHASIS", "LTTS"],
     "BANKING": ["HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "INDUSINDBK", "BANKBARODA", "PNB", "FEDERALBNK", "IDFCFIRSTB"],
     "AUTO": ["TATAMOTORS", "MARUTI", "M&M", "BAJAJ-AUTO", "HEROMOTOCO", "EICHERMOT", "TVSMOTOR", "BHARATFORG", "BOSCHLTD", "MOTHERSON"],
     "ENERGY": ["RELIANCE", "NTPC", "POWERGRID", "ONGC", "BPCL", "IOC", "GAIL", "ADANIGREEN", "TATAPOWER", "COALINDIA"],
-    "PHARMA": ["SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP", "MANKIND", "TORNTPHARM", "LUPIN", "ZYDUSLIFE", "AUROPHARMA"]
+    "PHARMA": ["SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP", "MANKIND", "TORNTPHARM", "LUPIN", "ZYDUSLIFE", "AUROPHARMA"],
+    "METAL": ["TATASTEEL", "JSWSTEEL", "HINDALCO", "COALINDIA", "VEDL", "JINDALSTEL", "NMDC", "SAIL", "NATIONALUM"],
+    "REALTY": ["DLF", "LODHA", "GODREJPROP", "OBERREALTY", "PHOENIXLTD", "PRESTIGE", "BRIGADE"]
 }
 
 # Technical Indicators Calculation
@@ -561,14 +586,14 @@ GROQ_TOOLS = [
         "type": "function",
         "function": {
             "name": "lookup_stock_group_technicals",
-            "description": "Fetches live price, 1-day % change, 1-month % return, Volume, RSI (14), MACD signal, ATR, SMA 20/50, and Volatility for 1 to 10 stock tickers, OR a sector keyword like 'DEFENCE', 'IT', 'BANKING', 'AUTO', 'ENERGY', 'PHARMA' using yfinance API.",
+            "description": "Fetches live price, 1-day % change, 1-month % return, Volume, RSI (14), MACD signal, ATR, SMA 20/50, and Volatility for 1 to 10 stock tickers OR sector keywords like 'DEFENCE', 'FMCG', 'IT', 'BANKING', 'AUTO', 'ENERGY', 'PHARMA', 'METAL', 'REALTY' using yfinance API.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbols": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of 1 to 10 NSE stock tickers (e.g. ['HAL', 'BEL', 'BHEL', 'MIDHANI']) OR sector keywords e.g. ['DEFENCE']"
+                        "description": "List of 1 to 10 NSE stock tickers (e.g. ['ITC', 'HINDUNILVR']) OR sector keywords e.g. ['FMCG'] or ['DEFENCE']"
                     }
                 },
                 "required": ["symbols"]
@@ -579,14 +604,14 @@ GROQ_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_portfolio_optimization",
-            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers (or sector list like Defence stocks) using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
+            "description": "Calculates exact mathematical optimal portfolio weights for a list of NSE stock tickers (or sector list like FMCG or Defence stocks) using HRP (Hierarchical Risk Parity), Risk Parity, or Mean-Variance Sharpe optimization.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbols": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of NSE stock tickers e.g. ['HAL', 'BEL', 'BHEL', 'MIDHANI']"
+                        "description": "List of NSE stock tickers e.g. ['ITC', 'HINDUNILVR', 'NESTLEIND']"
                     },
                     "method": {
                         "type": "string",
@@ -608,7 +633,7 @@ GROQ_TOOLS = [
                 "properties": {
                     "symbol": {
                         "type": "string",
-                        "description": "NSE stock ticker symbol e.g. 'HAL', 'BEL', 'BHEL', or 'RELIANCE'"
+                        "description": "NSE stock ticker symbol e.g. 'ITC', 'HAL', 'BEL', 'RELIANCE'"
                     },
                     "days": {
                         "type": "integer",
@@ -621,24 +646,24 @@ GROQ_TOOLS = [
     }
 ]
 
-def call_groq_assistant(prompt: str, context_str: str) -> str:
-    allowed, msg = check_rate_limit()
+def call_groq_assistant(prompt: str, context_str: str, client_ip: str = "global") -> Tuple[str, str]:
+    allowed, count, err_code = check_and_increment_server_quota(client_ip)
     if not allowed:
-        return msg
+        return f"⚠️ Server Rate Limit Reached: {err_code}", err_code
 
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        return "⚠️ Groq API Key is missing. Please set GROQ_API_KEY in environment."
+        return "⚠️ Groq API Key is missing. Please set GROQ_API_KEY in environment.", "MISSING_KEY"
 
     try:
         client = Groq(api_key=api_key)
         system_prompt = (
             "You are Groq AI Technical Market Assistant & Quantitative Copilot for Indian Stock Market (NSE).\n"
             "You have tool-calling access to real-time market data:\n"
-            "1. `lookup_stock_group_technicals`: Fetch prices, day % change, month % return, Volume, RSI, MACD, ATR, and Volatility for 1 to 10 stock tickers OR sectors (e.g. ['DEFENCE'], ['HAL', 'BEL', 'BHEL', 'MIDHANI']).\n"
-            "2. `run_portfolio_optimization`: Calculate exact mathematical HRP/Risk Parity/Sharpe optimal weights for a portfolio of stocks.\n"
+            "1. `lookup_stock_group_technicals`: Fetch prices, day % change, month % return, Volume, RSI, MACD, ATR, and Volatility for 1 to 10 stock tickers OR sector keywords e.g. ['FMCG'], ['DEFENCE'], ['IT'], ['BANKING'], ['AUTO'], ['ENERGY'], ['PHARMA'], ['METAL'], ['REALTY'].\n"
+            "2. `run_portfolio_optimization`: Calculate exact mathematical HRP/Risk Parity/Sharpe optimal weights for any list of stocks.\n"
             "3. `run_ml_stock_forecast`: Run Random Forest, Gradient Boosting, and Ridge ML price forecast for any ticker.\n\n"
-            "WHEN THE USER ASKS ABOUT A SECTOR OR GROUP OF STOCKS (e.g., 'How is the defence sector doing now?'), YOU MUST EXPLICITLY CALL `lookup_stock_group_technicals` WITH `['DEFENCE']` OR THE TICKERS (e.g. HAL, BEL, BHEL, MIDHANI) TO GET LIVE YFINANCE MARKET DATA BEFORE ANSWERING.\n"
+            "MANDATORY DIRECTIVE: WHEN THE USER ASKS ABOUT ANY SECTOR (e.g. FMCG, Defence, IT, Banking, Auto, Energy, Pharma, Metal, Realty) OR ANY GROUP OF STOCKS, YOU MUST ALWAYS CALL `lookup_stock_group_technicals` WITH THE SECTOR NAME IN ARRAY (e.g. ['FMCG'] or ['DEFENCE']) OR TICKERS TO GET LIVE YFINANCE MARKET DATA BEFORE ANSWERING. NEVER SAY YOU DON'T HAVE REAL-TIME DATA—ALWAYS CALL THE TOOL TO FETCH THE LIVE DATA!\n"
             "Format your answer cleanly in Markdown with bold titles, bullet points, and exact numbers."
         )
 
@@ -668,12 +693,12 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                 func_args = json.loads(tool_call.function.arguments)
 
                 if func_name == "lookup_stock_group_technicals":
-                    symbols = func_args.get("symbols", ["DEFENCE"])
+                    symbols = func_args.get("symbols", ["FMCG"])
                     technicals_res = lookup_stock_group_technicals(symbols)
                     tool_output = json.dumps(technicals_res)
 
                 elif func_name == "run_portfolio_optimization":
-                    symbols = func_args.get("symbols", ["HAL", "BEL", "BHEL", "MIDHANI"])
+                    symbols = func_args.get("symbols", ["ITC", "HINDUNILVR", "NESTLEIND"])
                     method = func_args.get("method", "HRP")
 
                     if len(symbols) == 1 and symbols[0].upper() in SECTOR_PRESETS:
@@ -687,7 +712,7 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                     tool_output = json.dumps(compact_tool_output(opt_res) if not err else {"error": err})
 
                 elif func_name == "run_ml_stock_forecast":
-                    symbol = func_args.get("symbol", "HAL")
+                    symbol = func_args.get("symbol", "ITC")
                     days = func_args.get("days", 5)
                     data = predictor.download_single_stock_robust(symbol, period="1y")
                     pred_res, err = predict_stock_price(data, prediction_days=days) if data is not None else (None, "Failed data download")
@@ -696,7 +721,6 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                 else:
                     tool_output = json.dumps({"error": "Unknown tool"})
 
-                # Truncate tool_output text if still exceeding 2500 chars
                 if len(tool_output) > 2500:
                     tool_output = tool_output[:2500] + '}'
 
@@ -713,12 +737,10 @@ def call_groq_assistant(prompt: str, context_str: str) -> str:
                 temperature=0.2,
                 max_tokens=800
             )
-            api_tracker['count'] += 1
-            return second_response.choices[0].message.content
+            return second_response.choices[0].message.content, ""
 
-        api_tracker['count'] += 1
-        return response_message.content
+        return response_message.content, ""
 
     except Exception as e:
         logger.error(f"Groq API Error: {e}")
-        return f"⚠️ Groq API Call Failed: {str(e)}"
+        return f"⚠️ Groq API Call Failed: {str(e)}", "API_ERROR"

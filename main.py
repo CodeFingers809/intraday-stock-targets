@@ -11,8 +11,7 @@ import pandas as pd
 from trading_engine import (
     POPULAR_STOCKS, predictor, screen_stocks,
     calculate_technical_indicators, optimize_portfolio,
-    predict_stock_price, run_monte_carlo, call_groq_assistant,
-    api_tracker
+    predict_stock_price, run_monte_carlo, call_groq_assistant
 )
 
 app = FastAPI(
@@ -53,8 +52,7 @@ class GroqRequest(BaseModel):
 async def index_view(request: Request):
     return templates.TemplateResponse(
         request=request,
-        name="index.html",
-        context={"tracker": api_tracker}
+        name="index.html"
     )
 
 # Security Middleware & HTTP Headers
@@ -141,7 +139,7 @@ async def api_manual(req: ManualRequest):
         if data is None:
             return JSONResponse({"error": f"Failed to download data for stock {sym}"}, status_code=200)
 
-        df = calculate_technical_indicators(data).dropna()
+        df = calculate_technical_indicators(data)
         if df.empty:
             return JSONResponse({"error": f"Insufficient data points for stock {sym}"}, status_code=200)
 
@@ -275,13 +273,15 @@ async def api_montecarlo(req: MonteCarloRequest):
         return JSONResponse({"error": str(e)}, status_code=200)
 
 @app.post("/api/groq")
-async def api_groq(req: GroqRequest):
+async def api_groq(req: GroqRequest, request: Request):
     try:
-        answer = call_groq_assistant(req.prompt, req.context)
-        return JSONResponse({
-            "answer": answer,
-            "quota_count": api_tracker['count']
-        })
+        client_ip = request.headers.get("x-forwarded-for", request.client.host).split(",")[0].strip()
+        answer, err_code = call_groq_assistant(req.prompt, req.context, client_ip)
+
+        if err_code == "QUOTA_EXCEEDED":
+            return JSONResponse({"error": "QUOTA_EXCEEDED", "answer": answer}, status_code=200)
+
+        return JSONResponse({"answer": answer})
     except Exception as e:
         logging.error(f"Groq API error: {e}")
-        return JSONResponse({"answer": f"⚠️ Groq API Error: {str(e)}", "quota_count": api_tracker['count']}, status_code=200)
+        return JSONResponse({"answer": f"⚠️ Groq API Error: {str(e)}"}, status_code=200)

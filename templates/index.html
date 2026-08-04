@@ -353,12 +353,12 @@
                 <span class="text-xl">🤖</span>
                 <div>
                     <h3 class="text-md font-semibold text-indigo-300">Groq AI Market Copilot (Tool-Calling Enabled)</h3>
-                    <p class="text-xs text-gray-400">Ask questions e.g., "How is the defence sector doing now?" or "Optimize HAL, BEL, BHEL, MIDHANI using HRP"</p>
+                    <p class="text-xs text-gray-400">Ask questions e.g., "How is the fmcg sector doing in the latest quarter?" or "How is the defence sector doing now?"</p>
                 </div>
             </div>
 
             <div class="flex space-x-2">
-                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., How is the defence sector doing now?)" 
+                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., How is the fmcg sector doing in the latest quarter?)" 
                        class="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
                        onkeypress="if(event.key === 'Enter') sendGroqQuery()">
                 <button onclick="sendGroqQuery()" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-indigo-600/30">
@@ -382,7 +382,7 @@
             </div>
             <h3 class="text-xl font-bold text-white">Test Project Limit Reached</h3>
             <p class="text-sm text-gray-300 leading-relaxed">
-                Only so much you can do on a test project demonstration. You've reached the max quota limit (25 AI Copilot requests) for this session.
+                Only so much you can do on a test project demonstration. You've reached the maximum AI Copilot request limit for this session.
             </p>
             <button onclick="closeQuotaModal()" class="w-full py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-gray-950 font-bold rounded-xl text-sm transition-all shadow-lg shadow-amber-500/20">
                 Got It
@@ -874,6 +874,12 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ prompt, context: JSON.stringify(currentContextData) })
             });
+
+            if (data.error === 'QUOTA_EXCEEDED' || (data.answer && data.answer.includes('QUOTA_EXCEEDED')) || (data.answer && data.answer.includes('Server Rate Limit Reached'))) {
+                showQuotaModal();
+                ansContainer.classList.add('hidden');
+                return;
+            }
 
             if (data.error) {
                 ansContent.innerHTML = `<span class="text-rose-400">Groq Error: ${data.error}</span>`;
