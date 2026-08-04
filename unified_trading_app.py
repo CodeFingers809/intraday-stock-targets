@@ -1,5 +1,11 @@
 # Unified Trading Analysis Platform
 import marimo
+import os
+
+# Configure environment directories for serverless read-only environment
+os.environ["MPLCONFIGDIR"] = "/tmp/matplotlib"
+os.environ["NUMEXPR_CACHE_DIR"] = "/tmp/numexpr"
+os.environ["HOME"] = "/tmp"
 
 __generated_with = "0.15.2"
 app = marimo.App(width="full")
