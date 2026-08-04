@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intraday Stock Targets & Technical Analysis Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #e2e8f0; }
+        .glass-card { background: rgba(17, 24, 39, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .tab-btn.active { background: #2563eb; color: #ffffff; border-color: #3b82f6; }
+        .markdown-body h1, .markdown-body h2, .markdown-body h3 { color: #60a5fa; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; }
+        .markdown-body ul { list-style-type: disc; padding-left: 1.25rem; margin: 0.5rem 0; }
+        .markdown-body strong { color: #38bdf8; }
+        .markdown-body p { margin-bottom: 0.5rem; line-height: 1.5; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Header Navigation -->
+    <header class="glass-card sticky top-0 z-50 px-6 py-4 flex flex-wrap items-center justify-between border-b border-gray-800">
+        <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-500/30">
+                📈
+            </div>
+            <div>
+                <h1 class="text-xl font-bold bg-gradient-to-r from-blue-400 to-indigo-300 bg-clip-text text-transparent">
+                    Intraday Stock Targets
+                </h1>
+                <p class="text-xs text-gray-400">Institutional Technical Analysis & AI Intelligence</p>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-2 mt-4 sm:mt-0">
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                ● FastAPI Async Server
+            </span>
+            <span id="quota-badge" class="px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                ⚡ Quota: {{ tracker.count }}/{{ tracker.limit }} Calls
+            </span>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6">
+
+        <!-- Navigation Tabs -->
+        <nav class="flex space-x-2 overflow-x-auto pb-2 border-b border-gray-800">
+            <button onclick="switchTab('screener')" id="tab-screener" class="tab-btn active px-4 py-2.5 rounded-lg text-sm font-semibold transition-all border border-transparent">
+                📊 Stock Screener
+            </button>
+            <button onclick="switchTab('optimizer')" id="tab-optimizer" class="tab-btn px-4 py-2.5 rounded-lg text-sm font-semibold transition-all text-gray-400 hover:text-white border border-transparent">
+                💼 Portfolio Optimizer
+            </button>
+            <button onclick="switchTab('predictor')" id="tab-predictor" class="tab-btn px-4 py-2.5 rounded-lg text-sm font-semibold transition-all text-gray-400 hover:text-white border border-transparent">
+                🤖 Price Predictor
+            </button>
+            <button onclick="switchTab('manual')" id="tab-manual" class="tab-btn px-4 py-2.5 rounded-lg text-sm font-semibold transition-all text-gray-400 hover:text-white border border-transparent">
+                🔍 Manual Analysis
+            </button>
+            <button onclick="switchTab('montecarlo')" id="tab-montecarlo" class="tab-btn px-4 py-2.5 rounded-lg text-sm font-semibold transition-all text-gray-400 hover:text-white border border-transparent">
+                🎲 Monte Carlo Analysis
+            </button>
+        </nav>
+
+        <!-- Global Summary / AI Insight Header Card -->
+        <div id="global-summary-box" class="glass-card rounded-2xl p-5 border border-blue-500/20 bg-blue-950/20 hidden">
+            <div class="flex items-center space-x-2 text-blue-400 font-semibold mb-2">
+                <span>💡</span>
+                <span>Active Executive Summary</span>
+            </div>
+            <div id="global-summary-content" class="markdown-body text-sm text-gray-300"></div>
+        </div>
+
+        <!-- TAB 1: SCREENER -->
+        <section id="sec-screener" class="tab-sec space-y-6">
+            <div class="glass-card rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-lg font-semibold text-blue-400">📊 Market Stock Screener</h2>
+                    <p class="text-xs text-gray-400 mt-1">Screen top NSE liquid stocks for trading opportunities using technical analysis indicators.</p>
+                </div>
+                <button onclick="runScreener()" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center space-x-2">
+                    <span>🔍 Run Market Screener</span>
+                </button>
+            </div>
+
+            <!-- Table Container -->
+            <div class="glass-card rounded-2xl p-6 overflow-x-auto">
+                <div id="screener-loading" class="hidden text-center py-8 text-blue-400 animate-pulse">Downloading stock data and calculating indicators...</div>
+                <table class="w-full text-left border-collapse text-sm">
+                    <thead>
+                        <tr class="border-b border-gray-800 text-gray-400 text-xs uppercase">
+                            <th class="py-3 px-4">Symbol 📌</th>
+                            <th class="py-3 px-4">Price (₹)</th>
+                            <th class="py-3 px-4">Volume 📊</th>
+                            <th class="py-3 px-4">RSI (14d) 📈</th>
+                            <th class="py-3 px-4">MACD ⚡</th>
+                            <th class="py-3 px-4">ATR (₹) 🛡️</th>
+                            <th class="py-3 px-4">Ann. Volatility 🌊</th>
+                            <th class="py-3 px-4">Technical Summary 💡</th>
+                            <th class="py-3 px-4">Score</th>
+                        </tr>
+                    </thead>
+                    <tbody id="screener-tbody">
+                        <tr><td colspan="9" class="text-center py-8 text-gray-500">Click "Run Market Screener" to scan NSE stock opportunities.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Screener Scatter Plot -->
+            <div id="screener-plot-card" class="glass-card rounded-2xl p-6 hidden">
+                <h3 class="text-md font-semibold text-gray-300 mb-4">⚡ Stock Screener Matrix: RSI vs Annualized Volatility (Sized by Volume)</h3>
+                <div id="screener-scatter-chart" class="h-96"></div>
+            </div>
+        </section>
+
+        <!-- TAB 2: PORTFOLIO OPTIMIZER -->
+        <section id="sec-optimizer" class="tab-sec space-y-6 hidden">
+            <div class="glass-card rounded-2xl p-6">
+                <h2 class="text-lg font-semibold mb-4 text-blue-400">💼 Portfolio Optimization Engine</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Portfolio Symbols (Comma Separated)</label>
+                        <input type="text" id="opt-symbols" value="RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK" 
+                               class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Optimization Method</label>
+                        <select id="opt-method" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                            <option value="HRP">Hierarchical Risk Parity (HRP)</option>
+                            <option value="Risk_Parity">Risk Parity</option>
+                            <option value="Mean_Variance">Mean-Variance (Sharpe Optimized)</option>
+                        </select>
+                    </div>
+                </div>
+                <button onclick="runOptimizer()" class="mt-4 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30">
+                    🔧 Optimize Portfolio Weights
+                </button>
+            </div>
+
+            <div id="opt-results" class="space-y-6 hidden">
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <!-- Pie Chart & Weights Table -->
+                    <div class="glass-card rounded-2xl p-6 space-y-4">
+                        <h3 class="text-md font-semibold text-gray-300">📊 Optimal Asset Allocation</h3>
+                        <div id="opt-pie-chart" class="h-64"></div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-xs">
+                                <thead>
+                                    <tr class="border-b border-gray-800 text-gray-400">
+                                        <th class="py-2">Stock Ticker</th>
+                                        <th class="py-2">Weight Allocation</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="opt-weights-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Risk & Performance Metrics Grid -->
+                    <div class="glass-card rounded-2xl p-6 space-y-4">
+                        <h3 class="text-md font-semibold text-gray-300">📊 Key Performance Metrics</h3>
+                        <div id="opt-metrics-grid" class="grid grid-cols-2 gap-3"></div>
+                    </div>
+                </div>
+
+                <!-- Cumulative Growth Comparison Plot -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">📈 Cumulative Growth (Optimized Portfolio vs Individual Stocks)</h3>
+                    <div id="opt-cum-chart" class="h-80"></div>
+                </div>
+
+                <!-- Correlation Heatmap -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">🔥 Asset Return Correlation Heatmap</h3>
+                    <div id="opt-corr-chart" class="h-80"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: PRICE PREDICTOR -->
+        <section id="sec-predictor" class="tab-sec space-y-6 hidden">
+            <div class="glass-card rounded-2xl p-6">
+                <h2 class="text-lg font-semibold mb-4 text-blue-400">🤖 ML Price Predictor & Ensemble Models</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Stock Ticker Symbol</label>
+                        <input type="text" id="pred-symbol" value="RELIANCE" 
+                               class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Forecast Horizon (Days)</label>
+                        <input type="number" id="pred-days" value="5" min="1" max="30"
+                               class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                    </div>
+                </div>
+                <button onclick="runPredictor()" class="mt-4 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30">
+                    🔮 Run ML Ensemble Forecast
+                </button>
+            </div>
+
+            <div id="pred-results" class="space-y-6 hidden">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div class="glass-card rounded-xl p-4 text-center">
+                        <div class="text-xs text-gray-400">Current Price</div>
+                        <div id="pred-curr" class="text-lg font-bold text-white">₹0</div>
+                    </div>
+                    <div class="glass-card rounded-xl p-4 text-center">
+                        <div class="text-xs text-gray-400">Ensemble Target</div>
+                        <div id="pred-target" class="text-lg font-bold text-emerald-400">₹0</div>
+                    </div>
+                    <div class="glass-card rounded-xl p-4 text-center">
+                        <div class="text-xs text-gray-400">Expected Change</div>
+                        <div id="pred-pct" class="text-lg font-bold text-blue-400">0%</div>
+                    </div>
+                    <div class="glass-card rounded-xl p-4 text-center">
+                        <div class="text-xs text-gray-400">Model R² Score</div>
+                        <div id="pred-r2" class="text-lg font-bold text-purple-400">0.0</div>
+                    </div>
+                </div>
+
+                <!-- Individual Ensemble Model Cards -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="glass-card rounded-xl p-4 border border-blue-500/20">
+                        <div class="text-xs text-gray-400 font-semibold">🌲 Random Forest (40% Weight)</div>
+                        <div id="pred-rf" class="text-xl font-bold text-blue-400 mt-1">₹0</div>
+                    </div>
+                    <div class="glass-card rounded-xl p-4 border border-emerald-500/20">
+                        <div class="text-xs text-gray-400 font-semibold">⚡ Gradient Boosting (40% Weight)</div>
+                        <div id="pred-gb" class="text-xl font-bold text-emerald-400 mt-1">₹0</div>
+                    </div>
+                    <div class="glass-card rounded-xl p-4 border border-purple-500/20">
+                        <div class="text-xs text-gray-400 font-semibold">📐 Ridge Regression (20% Weight)</div>
+                        <div id="pred-ridge" class="text-xl font-bold text-purple-400 mt-1">₹0</div>
+                    </div>
+                </div>
+
+                <!-- Main Multi-Model Trajectory Plot -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">📈 Multi-Day Price Forecast Trajectory & Validation</h3>
+                    <div id="pred-line-chart" class="h-80"></div>
+                </div>
+
+                <!-- Feature Importance Bar Chart -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">🧠 Top 10 Predictive Technical Indicators (Feature Importance)</h3>
+                    <div id="pred-feat-chart" class="h-72"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 4: MANUAL ANALYSIS -->
+        <section id="sec-manual" class="tab-sec space-y-6 hidden">
+            <div class="glass-card rounded-2xl p-6">
+                <h2 class="text-lg font-semibold mb-4 text-blue-400">🔍 Deep Dive Technical Stock Analysis</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Stock Symbol (e.g., RELIANCE, EIEL, TCS)</label>
+                        <input type="text" id="manual-symbol" value="RELIANCE" 
+                               class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Time Period</label>
+                        <select id="manual-period" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                            <option value="60d">60 Days</option>
+                            <option value="120d">120 Days</option>
+                            <option value="1y">1 Year</option>
+                        </select>
+                    </div>
+                </div>
+                <button onclick="runManualAnalysis()" class="mt-4 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30">
+                    📈 Analyze Stock Technicals
+                </button>
+            </div>
+
+            <div id="manual-results" class="space-y-6 hidden">
+                <!-- Metrics Grid -->
+                <div id="manual-metrics-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3"></div>
+
+                <!-- Candlestick Chart -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">Price Candlestick, Moving Averages & Bollinger Bands</h3>
+                    <div id="manual-candlestick-chart" class="h-96"></div>
+                </div>
+
+                <!-- Volume Bar Chart -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">Volume Distribution</h3>
+                    <div id="manual-volume-chart" class="h-48"></div>
+                </div>
+
+                <!-- Technical Oscillators Grid -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="glass-card rounded-2xl p-6">
+                        <h3 class="text-md font-semibold text-purple-400 mb-4">Relative Strength Index (RSI 14)</h3>
+                        <div id="manual-rsi-chart" class="h-64"></div>
+                    </div>
+                    <div class="glass-card rounded-2xl p-6">
+                        <h3 class="text-md font-semibold text-emerald-400 mb-4">MACD Indicator & Signal Line</h3>
+                        <div id="manual-macd-chart" class="h-64"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: MONTE CARLO -->
+        <section id="sec-montecarlo" class="tab-sec space-y-6 hidden">
+            <div class="glass-card rounded-2xl p-6">
+                <h2 class="text-lg font-semibold mb-4 text-blue-400">🎲 Monte Carlo Risk & Trade Simulator</h2>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Initial Capital (₹)</label>
+                        <input type="number" id="mc-capital" value="75000" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Win Rate (0-1)</label>
+                        <input type="number" step="0.05" id="mc-winrate" value="0.4" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Reward / Risk Ratio</label>
+                        <input type="number" step="0.1" id="mc-rr" value="2.0" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-gray-400 mb-1">Risk per Trade %</label>
+                        <input type="number" step="0.005" id="mc-risk" value="0.03" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                </div>
+                <button onclick="runMonteCarlo()" class="mt-4 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 font-semibold rounded-xl text-sm transition-all shadow-lg shadow-blue-600/30">
+                    🎯 Run Monte Carlo Simulation
+                </button>
+            </div>
+
+            <div id="mc-results" class="space-y-6 hidden">
+                <div id="mc-metrics-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-4"></div>
+
+                <!-- Sample Equity Paths Plot -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-gray-300 mb-4">🎯 Monte Carlo Simulation Equity Paths (Sample of 100 Runs)</h3>
+                    <div id="mc-paths-chart" class="h-80"></div>
+                </div>
+
+                <!-- Max Drawdown Distribution Histogram -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="text-md font-semibold text-rose-400 mb-4">📉 Maximum Drawdown Distribution Across Simulations</h3>
+                    <div id="mc-drawdown-chart" class="h-64"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Persistent Groq AI Assistant Chat Drawer (Active on All Tabs) -->
+        <div class="glass-card rounded-2xl p-6 border border-indigo-500/30 bg-gray-900/80">
+            <div class="flex items-center space-x-3 mb-4">
+                <span class="text-xl">🤖</span>
+                <div>
+                    <h3 class="text-md font-semibold text-indigo-300">Groq AI Market Copilot (Tool-Calling Enabled)</h3>
+                    <p class="text-xs text-gray-400">Ask questions e.g., "Optimize RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK using HRP" to trigger real math algorithms</p>
+                </div>
+            </div>
+
+            <div class="flex space-x-2">
+                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK is this a good portfolio? also optimize it)" 
+                       class="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
+                       onkeypress="if(event.key === 'Enter') sendGroqQuery()">
+                <button onclick="sendGroqQuery()" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-indigo-600/30">
+                    Ask Groq
+                </button>
+            </div>
+
+            <div id="groq-answer-container" class="mt-4 p-4 rounded-xl bg-gray-950 border border-indigo-500/20 hidden">
+                <div class="text-xs font-semibold text-indigo-400 mb-1">💡 Groq AI Market Analysis:</div>
+                <div id="groq-answer-content" class="markdown-body text-sm text-gray-200"></div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- JS Application Logic -->
+    <script>
+        let currentTab = 'screener';
+        let currentContextData = {};
+
+        function switchTab(tabId) {
+            currentTab = tabId;
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('active', 'text-white');
+                btn.classList.add('text-gray-400');
+            });
+            document.querySelectorAll('.tab-sec').forEach(sec => sec.classList.add('hidden'));
+
+            const activeBtn = document.getElementById(`tab-${tabId}`);
+            activeBtn.classList.add('active');
+            activeBtn.classList.remove('text-gray-400');
+
+            document.getElementById(`sec-${tabId}`).classList.remove('hidden');
+        }
+
+        async function safeFetchJson(url, options) {
+            try {
+                const res = await fetch(url, options);
+                const data = await res.json();
+                return data;
+            } catch (err) {
+                return { error: `Server response error: ${err.message}` };
+            }
+        }
+
+        async function runScreener() {
+            const tbody = document.getElementById('screener-tbody');
+            const loading = document.getElementById('screener-loading');
+            
+            tbody.innerHTML = '';
+            loading.classList.remove('hidden');
+
+            const data = await safeFetchJson('/api/screener', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+
+            loading.classList.add('hidden');
+
+            if (data.error) {
+                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-400">Screener error: ${data.error}</td></tr>`;
+                return;
+            }
+
+            currentContextData = data;
+
+            if (data.results && data.results.length > 0) {
+                let oversold = 0, overbought = 0, topVol = data.results[0];
+
+                data.results.forEach(row => {
+                    if (row.RSI < 30) oversold++;
+                    if (row.RSI > 70) overbought++;
+                    if (row.Volume > topVol.Volume) topVol = row;
+
+                    const rsiColor = row.RSI < 30 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : (row.RSI > 70 ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-gray-800 text-gray-300 border-gray-700');
+                    const macdColor = row.MACD_Signal === 'Bullish' ? 'text-emerald-400' : 'text-rose-400';
+                    const volFormatted = row.Volume.toLocaleString('en-IN');
+                    const annVolPct = (row.Volatility * 100).toFixed(1) + '%';
+
+                    tbody.innerHTML += `
+                        <tr class="border-b border-gray-800/50 hover:bg-gray-800/30 transition-all">
+                            <td class="py-3 px-4 font-bold text-white">${row.Symbol} 📌</td>
+                            <td class="py-3 px-4 font-medium">₹${row.Price.toLocaleString('en-IN')}</td>
+                            <td class="py-3 px-4 text-gray-300">${volFormatted} 📊</td>
+                            <td class="py-3 px-4"><span class="px-2.5 py-1 rounded-full text-xs font-semibold border ${rsiColor}">${row.RSI} (${row.RSI_Signal})</span></td>
+                            <td class="py-3 px-4 font-semibold ${macdColor}">${row.MACD} (${row.MACD_Signal})</td>
+                            <td class="py-3 px-4 text-gray-300">₹${row.ATR}</td>
+                            <td class="py-3 px-4 text-gray-300">${annVolPct}</td>
+                            <td class="py-3 px-4 text-xs text-gray-400">RSI: ${row.RSI_Signal} | MACD: ${row.MACD_Signal} | SMA20: ${row.SMA_Signal}</td>
+                            <td class="py-3 px-4 font-bold text-blue-400">+${row.Score}</td>
+                        </tr>
+                    `;
+                });
+
+                // Plot Matrix Scatter
+                document.getElementById('screener-plot-card').classList.remove('hidden');
+                Plotly.newPlot('screener-scatter-chart', [{
+                    x: data.results.map(r => r.RSI),
+                    y: data.results.map(r => r.Volatility * 100),
+                    text: data.results.map(r => r.Symbol),
+                    mode: 'markers+text',
+                    textposition: 'top center',
+                    marker: {
+                        size: data.results.map(r => Math.max(12, Math.min(35, r.Volume / 1000000))),
+                        color: data.results.map(r => r.RSI),
+                        colorscale: 'RdYlGn',
+                        reversescale: true,
+                        showscale: true
+                    }
+                }], {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    xaxis: { title: 'RSI (14d)' },
+                    yaxis: { title: 'Annualized Volatility (%)' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 }
+                });
+
+                showGlobalSummary(`**Market Screening Executed**: Total Screened: **${data.results.length} Stocks** | Oversold: **${oversold}** | Overbought: **${overbought}** | Highest Volume Symbol: **${topVol.Symbol}**.`);
+            } else {
+                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-400">No stocks passed screening criteria.</td></tr>`;
+            }
+        }
+
+        async function runOptimizer() {
+            const symbols = document.getElementById('opt-symbols').value;
+            const method = document.getElementById('opt-method').value;
+
+            const data = await safeFetchJson('/api/optimize', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbols: symbols.split(','), method })
+            });
+
+            if (data.error) {
+                alert(`Portfolio optimization error: ${data.error}`);
+                return;
+            }
+
+            currentContextData = data;
+
+            if (data.weights) {
+                document.getElementById('opt-results').classList.remove('hidden');
+
+                // Pie Chart
+                Plotly.newPlot('opt-pie-chart', [{
+                    values: Object.values(data.weights),
+                    labels: Object.keys(data.weights),
+                    type: 'pie',
+                    hole: .4,
+                    marker: { colors: ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'] }
+                }], {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 0, b: 0, l: 0, r: 0 }
+                });
+
+                // Weights Table
+                const wTbody = document.getElementById('opt-weights-tbody');
+                wTbody.innerHTML = '';
+                for (const [k, v] of Object.entries(data.weights)) {
+                    wTbody.innerHTML += `<tr class="border-b border-gray-800/40"><td class="py-1.5 font-bold text-white">${k}</td><td class="py-1.5 text-blue-400 font-semibold">${(v * 100).toFixed(2)}%</td></tr>`;
+                }
+
+                // Metrics Grid
+                const mGrid = document.getElementById('opt-metrics-grid');
+                mGrid.innerHTML = '';
+                for (const [k, v] of Object.entries(data.metrics)) {
+                    const formattedVal = typeof v === 'number' ? (k.includes('Return') || k.includes('Vol') || k.includes('Drawdown') || k.includes('VaR') ? (v * 100).toFixed(2) + '%' : v.toFixed(2)) : v;
+                    mGrid.innerHTML += `
+                        <div class="glass-card rounded-xl p-3">
+                            <div class="text-xs text-gray-400">${k.replace(/_/g, ' ')}</div>
+                            <div class="text-md font-bold text-blue-400 mt-1">${formattedVal}</div>
+                        </div>
+                    `;
+                }
+
+                // Cumulative Growth Chart
+                const cumTraces = [{
+                    x: data.dates,
+                    y: data.portfolio_cum,
+                    mode: 'lines',
+                    name: 'Optimized Portfolio',
+                    line: { color: '#10b981', width: 3 }
+                }];
+
+                if (data.stock_cum) {
+                    for (const [stock, series] of Object.entries(data.stock_cum)) {
+                        cumTraces.push({
+                            x: data.dates,
+                            y: series,
+                            mode: 'lines',
+                            name: stock,
+                            line: { width: 1 },
+                            opacity: 0.4
+                        });
+                    }
+                }
+
+                Plotly.newPlot('opt-cum-chart', cumTraces, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 }
+                });
+
+                // Correlation Heatmap
+                if (data.correlation) {
+                    const corrKeys = Object.keys(data.correlation);
+                    const corrVals = corrKeys.map(k1 => corrKeys.map(k2 => data.correlation[k1][k2]));
+                    Plotly.newPlot('opt-corr-chart', [{
+                        z: corrVals,
+                        x: corrKeys,
+                        y: corrKeys,
+                        type: 'heatmap',
+                        colorscale: 'Viridis'
+                    }], {
+                        paper_bgcolor: 'transparent',
+                        plot_bgcolor: 'transparent',
+                        font: { color: '#e2e8f0' },
+                        margin: { t: 20, b: 40, l: 40, r: 20 }
+                    });
+                }
+
+                showGlobalSummary(`**Portfolio Strategy (${method})**: Target Sharpe: **${data.metrics.Sharpe_Ratio}** | Expected Return: **${(data.metrics.Annual_Return * 100).toFixed(2)}%** | Volatility: **${(data.metrics.Annual_Volatility * 100).toFixed(2)}%**.`);
+            }
+        }
+
+        async function runPredictor() {
+            const symbol = document.getElementById('pred-symbol').value;
+            const days = parseInt(document.getElementById('pred-days').value);
+
+            const data = await safeFetchJson('/api/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol, prediction_days: days })
+            });
+
+            if (data.error) {
+                alert(`ML Forecast error: ${data.error}`);
+                return;
+            }
+
+            currentContextData = data;
+
+            if (data.ensemble_target) {
+                document.getElementById('pred-results').classList.remove('hidden');
+                document.getElementById('pred-curr').innerText = `₹${data.current_price}`;
+                document.getElementById('pred-target').innerText = `₹${data.ensemble_target}`;
+                document.getElementById('pred-pct').innerText = `${data.expected_change_pct}%`;
+                document.getElementById('pred-r2').innerText = data.r2_score;
+
+                document.getElementById('pred-rf').innerText = `₹${data.rf_target}`;
+                document.getElementById('pred-gb').innerText = `₹${data.gbr_target}`;
+                document.getElementById('pred-ridge').innerText = `₹${data.ridge_target}`;
+
+                // Multi-Model Forecast Plot
+                const predTraces = [
+                    { x: data.val_dates, y: data.val_actual, mode: 'lines', name: 'Actual Price', line: { color: '#636efa', width: 2 } },
+                    { x: data.val_dates, y: data.val_preds, mode: 'lines', name: 'Validation Ensemble', line: { color: '#ef4444', width: 1.5, dash: 'dot' } },
+                    { x: data.future_dates, y: data.ensemble_future, mode: 'lines+markers', name: 'Future Ensemble Forecast', line: { color: '#10b981', width: 3 } },
+                    { x: data.future_dates, y: data.rf_future, mode: 'lines', name: 'Random Forest', line: { color: '#a855f7', width: 1.5, dash: 'dash' } },
+                    { x: data.future_dates, y: data.gbr_future, mode: 'lines', name: 'Gradient Boosting', line: { color: '#f97316', width: 1.5, dash: 'dash' } }
+                ];
+
+                Plotly.newPlot('pred-line-chart', predTraces, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 }
+                });
+
+                // Top Feature Importances Plot
+                if (data.top_features) {
+                    Plotly.newPlot('pred-feat-chart', [{
+                        x: Object.values(data.top_features),
+                        y: Object.keys(data.top_features),
+                        type: 'bar',
+                        orientation: 'h',
+                        marker: { color: '#06b6d4' }
+                    }], {
+                        paper_bgcolor: 'transparent',
+                        plot_bgcolor: 'transparent',
+                        font: { color: '#e2e8f0' },
+                        margin: { t: 20, b: 40, l: 80, r: 20 }
+                    });
+                }
+
+                showGlobalSummary(`**ML Forecast (${symbol})**: Target Forecast: **₹${data.ensemble_target}** (${data.expected_change_pct}% over ${days} days). Validation R²: **${data.r2_score}**.`);
+            }
+        }
+
+        async function runManualAnalysis() {
+            const symbol = document.getElementById('manual-symbol').value;
+            const period = document.getElementById('manual-period').value;
+
+            const data = await safeFetchJson('/api/manual', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol, period })
+            });
+
+            if (data.error) {
+                alert(`Manual analysis error: ${data.error}`);
+                return;
+            }
+
+            currentContextData = data;
+
+            if (data.candlestick) {
+                document.getElementById('manual-results').classList.remove('hidden');
+
+                // Metrics Grid
+                const mGrid = document.getElementById('manual-metrics-grid');
+                mGrid.innerHTML = '';
+                for (const [k, v] of Object.entries(data.metrics)) {
+                    mGrid.innerHTML += `
+                        <div class="glass-card rounded-xl p-3 text-center">
+                            <div class="text-xs text-gray-400">${k.replace(/_/g, ' ')}</div>
+                            <div class="text-sm font-bold text-blue-400 mt-1">${v}</div>
+                        </div>
+                    `;
+                }
+
+                // Candlestick Chart
+                Plotly.newPlot('manual-candlestick-chart', data.candlestick, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 },
+                    xaxis: { rangeslider: { visible: false } }
+                });
+
+                // Volume Chart
+                Plotly.newPlot('manual-volume-chart', data.volume, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 30, l: 40, r: 20 }
+                });
+
+                // RSI Chart with Thresholds
+                const rsiTraces = [...data.rsi, 
+                    { x: data.rsi[0].x, y: Array(data.rsi[0].x.length).fill(70), mode: 'lines', line: { color: '#ef4444', dash: 'dash', width: 1 }, name: 'Overbought 70' },
+                    { x: data.rsi[0].x, y: Array(data.rsi[0].x.length).fill(30), mode: 'lines', line: { color: '#10b981', dash: 'dash', width: 1 }, name: 'Oversold 30' }
+                ];
+                Plotly.newPlot('manual-rsi-chart', rsiTraces, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 }
+                });
+
+                // MACD Chart
+                Plotly.newPlot('manual-macd-chart', data.macd, {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 }
+                });
+
+                showGlobalSummary(`**Manual Technical Analysis (${symbol})**: Last Close: **₹${data.metrics.Close}** | RSI: **${data.metrics.RSI}** (${data.rsi_status}) | MACD: **${data.metrics.MACD}** (${data.macd_status}).`);
+            }
+        }
+
+        async function runMonteCarlo() {
+            const capital = parseFloat(document.getElementById('mc-capital').value);
+            const winrate = parseFloat(document.getElementById('mc-winrate').value);
+            const rr = parseFloat(document.getElementById('mc-rr').value);
+            const risk = parseFloat(document.getElementById('mc-risk').value);
+
+            const data = await safeFetchJson('/api/montecarlo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ capital, winrate, rr, risk })
+            });
+
+            if (data.error) {
+                alert(`Monte Carlo error: ${data.error}`);
+                return;
+            }
+
+            currentContextData = data;
+
+            document.getElementById('mc-results').classList.remove('hidden');
+
+            // Metrics Grid
+            const mGrid = document.getElementById('mc-metrics-grid');
+            mGrid.innerHTML = `
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-xs text-gray-400">Median Final Balance</div>
+                    <div class="text-lg font-bold text-emerald-400 mt-1">₹${data.median_final_balance.toLocaleString('en-IN')}</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-xs text-gray-400">Median Total Return</div>
+                    <div class="text-lg font-bold text-blue-400 mt-1">${data.median_return_pct}%</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-xs text-gray-400">Probability of Profit</div>
+                    <div class="text-lg font-bold text-emerald-400 mt-1">${data.prob_profit}%</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-xs text-gray-400">VaR 95% Expected Loss</div>
+                    <div class="text-lg font-bold text-rose-400 mt-1">${data.var_95_pct}%</div>
+                </div>
+            `;
+
+            // Sample Equity Paths Plot
+            const pathTraces = [];
+            if (data.sample_paths) {
+                data.sample_paths.forEach(path => {
+                    pathTraces.push({
+                        y: path,
+                        mode: 'lines',
+                        line: { color: '#3b82f6' },
+                        opacity: 0.15,
+                        showlegend: false
+                    });
+                });
+            }
+
+            if (data.median_path) {
+                pathTraces.push({
+                    y: data.median_path,
+                    mode: 'lines',
+                    name: 'Median Equity Path',
+                    line: { color: '#10b981', width: 3 }
+                });
+            }
+
+            Plotly.newPlot('mc-paths-chart', pathTraces, {
+                paper_bgcolor: 'transparent',
+                plot_bgcolor: 'transparent',
+                font: { color: '#e2e8f0' },
+                margin: { t: 20, b: 40, l: 40, r: 20 },
+                xaxis: { title: 'Trade Count' },
+                yaxis: { title: 'Account Balance (₹)' }
+            });
+
+            // Drawdown Histogram Plot
+            if (data.max_drawdowns_hist) {
+                Plotly.newPlot('mc-drawdown-chart', [{
+                    x: data.max_drawdowns_hist,
+                    type: 'histogram',
+                    marker: { color: '#ef4444' }
+                }], {
+                    paper_bgcolor: 'transparent',
+                    plot_bgcolor: 'transparent',
+                    font: { color: '#e2e8f0' },
+                    margin: { t: 20, b: 40, l: 40, r: 20 },
+                    xaxis: { title: 'Max Drawdown (%)' }
+                });
+            }
+
+            showGlobalSummary(`**Monte Carlo Strategy Analysis**: Probability of Profit: **${data.prob_profit}%** | Median Return: **${data.median_return_pct}%** | VaR 95%: **${data.var_95_pct}%**.`);
+        }
+
+        async function sendGroqQuery() {
+            const queryInput = document.getElementById('groq-query');
+            const prompt = queryInput.value.trim();
+            if (!prompt) return;
+
+            const ansContainer = document.getElementById('groq-answer-container');
+            const ansContent = document.getElementById('groq-answer-content');
+
+            ansContainer.classList.remove('hidden');
+            ansContent.innerHTML = `<span class="animate-pulse text-indigo-400">Analyzing context & executing quantitative tools with Groq AI...</span>`;
+
+            const data = await safeFetchJson('/api/groq', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt, context: JSON.stringify(currentContextData) })
+            });
+
+            if (data.error) {
+                ansContent.innerHTML = `<span class="text-rose-400">Groq Error: ${data.error}</span>`;
+                return;
+            }
+
+            ansContent.innerHTML = marked.parse(data.answer);
+
+            if (data.quota_count !== undefined) {
+                document.getElementById('quota-badge').innerText = `⚡ Quota: ${data.quota_count}/25 Calls`;
+            }
+        }
+
+        function showGlobalSummary(mdText) {
+            const sBox = document.getElementById('global-summary-box');
+            const sContent = document.getElementById('global-summary-content');
+            sBox.classList.remove('hidden');
+            sContent.innerHTML = marked.parse(mdText);
+        }
+    </script>
+</body>
+</html>
