@@ -67,14 +67,18 @@ def __():
     except ImportError:
         rp = None
 
-    import matplotlib.pyplot as plt
-    import seaborn as sns
+    try:
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+        plt.style.use('default')
+    except ImportError:
+        plt = None
+        sns = None
 
     api_tracker = {'count': 0, 'limit': 25}
 
     warnings.filterwarnings("ignore")
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
-    plt.style.use('default')
 
     print("🚀 Unified Trading Analysis Platform Loaded")
     return (
