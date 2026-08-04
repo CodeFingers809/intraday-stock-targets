@@ -38,9 +38,6 @@
             <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                 ● FastAPI Async Server
             </span>
-            <span id="quota-badge" class="px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                ⚡ Quota: {{ tracker.count }}/{{ tracker.limit }} Calls
-            </span>
         </div>
     </header>
 
@@ -356,12 +353,12 @@
                 <span class="text-xl">🤖</span>
                 <div>
                     <h3 class="text-md font-semibold text-indigo-300">Groq AI Market Copilot (Tool-Calling Enabled)</h3>
-                    <p class="text-xs text-gray-400">Ask questions e.g., "Optimize RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK using HRP" to trigger real math algorithms</p>
+                    <p class="text-xs text-gray-400">Ask questions e.g., "How is the defence sector doing now?" or "Optimize HAL, BEL, BHEL, MIDHANI using HRP"</p>
                 </div>
             </div>
 
             <div class="flex space-x-2">
-                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK is this a good portfolio? also optimize it)" 
+                <input type="text" id="groq-query" placeholder="Ask Groq AI (e.g., How is the defence sector doing now?)" 
                        class="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
                        onkeypress="if(event.key === 'Enter') sendGroqQuery()">
                 <button onclick="sendGroqQuery()" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl transition-all shadow-lg shadow-indigo-600/30">
@@ -377,10 +374,45 @@
 
     </main>
 
+    <!-- Quota Limit Modal -->
+    <div id="quota-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm hidden">
+        <div class="glass-card max-w-md w-full mx-4 rounded-2xl p-6 border border-amber-500/40 text-center space-y-4 shadow-2xl bg-gray-900">
+            <div class="w-14 h-14 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-2xl flex items-center justify-center text-2xl mx-auto shadow-lg shadow-amber-500/10">
+                ⚡
+            </div>
+            <h3 class="text-xl font-bold text-white">Test Project Limit Reached</h3>
+            <p class="text-sm text-gray-300 leading-relaxed">
+                Only so much you can do on a test project demonstration. You've reached the max quota limit (25 AI Copilot requests) for this session.
+            </p>
+            <button onclick="closeQuotaModal()" class="w-full py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-gray-950 font-bold rounded-xl text-sm transition-all shadow-lg shadow-amber-500/20">
+                Got It
+            </button>
+        </div>
+    </div>
+
     <!-- JS Application Logic -->
     <script>
         let currentTab = 'screener';
         let currentContextData = {};
+        const MAX_TEST_QUOTA = 25;
+
+        function getQuotaCount() {
+            return parseInt(localStorage.getItem('groq_quota_count') || '0', 10);
+        }
+
+        function incrementQuotaCount() {
+            const count = getQuotaCount() + 1;
+            localStorage.setItem('groq_quota_count', count.toString());
+            return count;
+        }
+
+        function showQuotaModal() {
+            document.getElementById('quota-modal').classList.remove('hidden');
+        }
+
+        function closeQuotaModal() {
+            document.getElementById('quota-modal').classList.add('hidden');
+        }
 
         function switchTab(tabId) {
             currentTab = tabId;
@@ -822,6 +854,11 @@
         }
 
         async function sendGroqQuery() {
+            if (getQuotaCount() >= MAX_TEST_QUOTA) {
+                showQuotaModal();
+                return;
+            }
+
             const queryInput = document.getElementById('groq-query');
             const prompt = queryInput.value.trim();
             if (!prompt) return;
@@ -843,11 +880,8 @@
                 return;
             }
 
+            incrementQuotaCount();
             ansContent.innerHTML = marked.parse(data.answer);
-
-            if (data.quota_count !== undefined) {
-                document.getElementById('quota-badge').innerText = `⚡ Quota: ${data.quota_count}/25 Calls`;
-            }
         }
 
         function showGlobalSummary(mdText) {
